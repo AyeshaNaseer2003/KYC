@@ -1,0 +1,230 @@
+"""Pydantic models shared by the agents, the persistence layer and the API.
+
+These models are the single source of truth for the verification result
+format. ``frontend/src/api/types.ts`` mirrors them field-for-field.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from enum import StrEnum
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class VerificationStatus(StrEnum):
+    PROCESSING = "processing"
+    VERIFIED = "verified"
+    REJECTED = "rejected"
+    MANUAL_REVIEW = "manual_review"
+    ERROR = "error"
+
+
+class Severity(StrEnum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
+RiskLevel = Literal["low", "medium", "high"]
+
+
+class CheckResult(BaseModel):
+    """A single validation check performed by an agent.
+
+    ``passed`` is ``None`` when the check could not be evaluated (e.g. the
+    required model is not installed or the input was missing).
+    """
+
+    code: str
+    label: str
+    passed: bool | None
+    detail: str = ""
+    score: float | None = None
+    weight: float = 1.0
+
+
+# --------------------------------------------------------------------------
+# Document agent
+# --------------------------------------------------------------------------
+class DocumentFields(BaseModel):
+    full_name: str | None = None
+    id_number: str | None = None
+    date_of_birth: date | None = None
+    expiry_date: date | None = None
+    issue_date: date | None = None
+    nationality: str | None = None
+    sex: str | None = None
+    document_type: str | None = None
+
+
+class MrzInfo(BaseModel):
+    format: Literal["TD1", "TD3"]
+    document_number: str
+    surname: str
+    given_names: str
+    nationality: str
+    birth_date: date | None
+    expiry_date: date | None
+    sex: str
+    checks: dict[str, bool]
+    valid: bool
+
+
+class DocumentResult(BaseModel):
+    available: bool = True  # False when the document agent failed
+    card_detected: bool = False
+    card_detector: str = "none"
+    card_confidence: float = 0.0
+    ocr_engine: str = "none"
+    ocr_lines: list[str] = Field(default_factory=list)
+    ocr_mean_confidence: float | None = None
+    fields: DocumentFields = Field(default_factory=DocumentFields)
+    field_confidence: dict[str, float] = Field(default_factory=dict)
+    mrz: MrzInfo | None = None
+    face_found: bool = False
+    checks: list[CheckResult] = Field(default_factory=list)
+    score: float = 0.0
+    passed: bool = False
+
+
+# --------------------------------------------------------------------------
+# Face match agent
+# --------------------------------------------------------------------------
+class FaceMatchResult(BaseModel):
+    available: bool = False
+    model: str = "none"
+    document_face_found: bool = False
+    selfie_face_found: bool = False
+    similarity: float | None = None
+    threshold: float | None = None
+    matched: bool | None = None
+    score: float = 0.0
+    detail: str = ""
+
+
+# --------------------------------------------------------------------------
+# Fraud agent
+# --------------------------------------------------------------------------
+class FraudFlag(BaseModel):
+    code: str
+    severity: Severity
+    message: str
+    related_verification_ids: list[str] = Field(default_factory=list)
+
+
+class FraudResult(BaseModel):
+    flags: list[FraudFlag] = Field(default_factory=list)
+    risk_score: float = 0.0
+    risk_level: RiskLevel = "low"
+
+
+# --------------------------------------------------------------------------
+# Decision agent
+# --------------------------------------------------------------------------
+class ComponentScores(BaseModel):
+    document: float = 0.0
+    face_match: float = 0.0
+    fraud_risk: float = 0.0
+
+
+class DecisionResult(BaseModel):
+    status: VerificationStatus
+    confidence: float
+    risk_level: RiskLevel
+    component_scores: ComponentScores
+    reasons: list[str] = Field(default_factory=list)
+    summary: str = ""
+    summary_source: Literal["llm", "template"] = "template"
+    decided_by: Literal["agent", "reviewer"] = "agent"
+
+
+class AgentTrace(BaseModel):
+    agent: str
+    started_at: datetime
+    duration_ms: float
+    status: Literal["ok", "error"] = "ok"
+    summary: str = ""
+
+
+class ReviewInfo(BaseModel):
+    reviewer: str
+    decision: VerificationStatus
+    notes: str = ""
+    reviewed_at: datetime
+    previous_status: VerificationStatus
+
+
+class ClientInfo(BaseModel):
+    ip: str | None = None
+    user_agent: str | None = None
+    channel: str = "web"
+    external_reference: str | None = None
+
+
+# --------------------------------------------------------------------------
+# API response models
+# --------------------------------------------------------------------------
+class StepOutcome(BaseModel):
+    document: Literal["passed", "failed", "review"]
+    face_match: Literal["passed", "failed", "review"]
+
+
+class VerificationReceipt(BaseModel):
+    """Minimal result returned to anonymous end users.
+
+    It intentionally hides fraud signals and scoring internals so that
+    fraudsters cannot probe the system.
+    """
+
+    id: str
+    status: VerificationStatus
+    message: str
+    steps: StepOutcome | None = None
+    created_at: datetime
+    processing_ms: float | None = None
+
+
+class VerificationDetail(BaseModel):
+    """Full verification record, returned to admins and API-key clients."""
+
+    id: str
+    status: VerificationStatus
+    created_at: datetime
+    updated_at: datetime
+    processing_ms: float | None = None
+    client: ClientInfo
+    document: DocumentResult | None = None
+    face_match: FaceMatchResult | None = None
+    fraud: FraudResult | None = None
+    decision: DecisionResult | None = None
+    trace: list[AgentTrace] = Field(default_factory=list)
+    review: ReviewInfo | None = None
+    images: dict[str, str] = Field(default_factory=dict)
+    error: str | None = None
+
+
+class VerificationListItem(BaseModel):
+    id: str
+    status: VerificationStatus
+    created_at: datetime
+    full_name: str | None = None
+    id_number: str | None = None
+    confidence: float | None = None
+    risk_level: RiskLevel | None = None
+    flag_count: int = 0
+    channel: str = "web"
+
+
+class VerificationPage(BaseModel):
+    items: list[VerificationListItem]
+    total: int
+    page: int
+    page_size: int
+
+
+class ReviewRequest(BaseModel):
+    decision: Literal["verified", "rejected"]
+    notes: str = Field("", max_length=2000)

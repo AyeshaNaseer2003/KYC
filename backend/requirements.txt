@@ -1,0 +1,15 @@
+# Core runtime - tested on Python 3.14; CI uses Python 3.12.
+# Lower bounds are the versions the test suite was run against; upper bounds stop silent major upgrades.
+fastapi>=0.168,<1
+uvicorn[standard]>=0.58,<1
+pydantic>=2.14,<3
+pydantic-settings>=2.3,<3
+python-multipart>=0.0.20
+numpy>=2.0,<3
+opencv-python-headless>=4.10
+onnxruntime>=1.20,<2
+rapidocr_onnxruntime>=1.2,<2
+langgraph>=1.0,<2
+pymongo>=4.13,<5             # AsyncMongoClient
+PyJWT>=2.10,<3
+anthropic>=2.24,<3           # output_config.effort + server-side refusal fallbacks

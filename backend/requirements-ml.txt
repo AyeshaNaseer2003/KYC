@@ -1,0 +1,6 @@
+# Optional heavy ML stack (recommended for production accuracy).
+# Python 3.11 / 3.12 recommended: check paddlepaddle wheel availability for your platform.
+#   pip install -r requirements-ml.txt
+ultralytics>=8.3          # YOLO ID-card detector (AGPL-3.0 - see docs/MODELS.md)
+paddlepaddle>=3.0         # PaddleOCR runtime (CPU build; use paddlepaddle-gpu for CUDA)
+paddleocr>=3.0
