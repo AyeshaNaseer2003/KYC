@@ -76,7 +76,7 @@ class Agent(ABC):
 
 
 class AsyncAgent(ABC):
-    """Asynchronous agent for I/O-bound work (database, LLM)."""
+    """Asynchronous agent for I/O-bound work (database lookups)."""
 
     name: str = "agent"
 

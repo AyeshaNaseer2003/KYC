@@ -16,7 +16,7 @@ flowchart LR
     G --> D[Document agent<br/>YOLO/OpenCV + OCR + MRZ]
     D --> F[Face-match agent<br/>YuNet + ArcFace/SFace]
     F --> X[Fraud agent<br/>cross-submission checks]
-    X --> DEC[Decision agent<br/>policy + optional Claude summary]
+    X --> DEC[Decision agent<br/>deterministic policy + summary]
     DEC --> DB[(MongoDB)]
     DB --> ADM[React admin dashboard]
 ```
@@ -25,9 +25,9 @@ flowchart LR
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | **Backend**   | Python, FastAPI, LangGraph multi-agent graph, OpenCV, ONNX Runtime                                                                  |
 | **AI models** | YOLO (optional) or OpenCV contours for card detection; PaddleOCR or RapidOCR; YuNet face detector; ArcFace or SFace face embeddings |
-| **Frontend**  | React 19, TypeScript, Vite; in-browser camera capture                                                                               |
+| **Frontend**  | React 19, TypeScript, Vite; split-screen verification flow, reviewer console with sidebar, light and dark themes; photos by upload, drag and drop, paste or camera |
 | **Storage**   | MongoDB, or an in-memory store for zero-setup demos; evidence images on disk                                                        |
-| **Quality**   | 83 backend tests (unit, pipeline, API) and 7 frontend tests, ruff, strict TypeScript, CI                                            |
+| **Quality**   | 93 backend tests (unit, pipeline, API) and 9 frontend tests, ruff, strict TypeScript, CI                                            |
 
 ---
 
@@ -53,7 +53,7 @@ flowchart LR
 
 - Consent, then a photo of the ID: either an upload or a capture from the rear camera.
 - A selfie: either an upload or a capture from the front camera.
-- The user gets a receipt with a per-step outcome. Fraud signals and scores are never shown to the user.
+- A result page showing the user what was read from their ID (fields and the full OCR text), every document check, and their ID photo next to their selfie with a match strength (strong, match, weak, no match). Exact scores, thresholds and fraud signals are never shown to the user.
 
 **AI pipeline** (LangGraph; four agents run in sequence)
 
@@ -69,7 +69,7 @@ flowchart LR
   - a face reused with a different ID number,
   - a resubmission after a rejection,
   - high submission velocity from one IP address.
-- **Decision agent:** a deterministic, unit-tested policy sets the outcome. Optionally, Claude writes a narrative for reviewers from redacted data, but it never changes the outcome.
+- **Decision agent:** a deterministic, unit-tested policy sets the outcome and the confidence, and writes a short summary with the reasons for reviewers.
 
 **Admin dashboard** (`/admin`)
 
@@ -140,11 +140,8 @@ Every setting is an environment variable, and they are all documented in [backen
 | `REQUIRE_API_KEY`                                  | `false`                          | When true, anonymous submissions are refused                                                                                               |
 | `CARD_DETECTOR` / `OCR_ENGINE` / `FACE_ENGINE` | `auto`                           | Picks the best installed engine, or pins one                                                                                               |
 | `VERIFY_THRESHOLD` / `REJECT_THRESHOLD`          | `0.80` / `0.45`                | Decision-policy thresholds                                                                                                                 |
-| `LLM_ENABLED`                                      | `false`                          | Turns on Claude summaries for reviewers (see below)                                                                                        |
 
 The frontend has a single setting, `VITE_API_BASE_URL` (default `/api/v1`). [docs/API.md](docs/API.md#5-connecting-the-frontend) explains how the frontend and backend connect in development and in production.
-
-**Optional Claude summaries for reviewers:** set `LLM_ENABLED=true` and authenticate with `ant auth login` or `ANTHROPIC_API_KEY`. Claude only receives redacted scores, check results and flags: no names, ID numbers or images. The decision itself is always made by the deterministic policy.
 
 ## AI models
 
@@ -160,7 +157,7 @@ Every component falls back gracefully. When a model is missing, its checks are m
 ## Testing
 
 ```bash
-cd backend && pytest                  # 83 tests: unit, agent pipeline, HTTP API
+cd backend && pytest                  # 93 tests: unit, agent pipeline, HTTP API
 cd backend && ruff check . && ruff format --check .
 cd frontend && npm run typecheck && npm test && npm run build
 ```
@@ -172,7 +169,7 @@ The tests use deterministic fake vision components, so they run in about 10 seco
 ```
 backend/
   app/
-    agents/        LangGraph graph + the 4 agents, decision policy, LLM narrator
+    agents/        LangGraph graph + the 4 agents, decision policy
     api/           FastAPI routes and dependencies (auth, rate limit)
     core/          settings, errors, security, logging
     db/            repository protocol, MongoDB and in-memory implementations
@@ -212,7 +209,7 @@ docs/              specification, architecture, API, agents, models, TDD, tracea
 - Face embeddings are stored for fraud checks and are never returned by the API.
 - Only three evidence images are kept: the rectified document, the ID portrait and the selfie face crop.
 - `DELETE /verifications/{id}` erases a record and its images.
-- Anonymous users only receive a receipt, so attackers cannot learn the thresholds from the API's responses.
+- Anonymous users see their own extracted data and a coarse face-match label, but never scores, thresholds or fraud flags, so attackers cannot tune a forgery against the API. That data is only in the response to the submission (sent with `Cache-Control: no-store`); the public receipt lookup returns the status only.
 - Comparisons are constant-time where it matters; images are served with `Cache-Control: no-store`; uploads are size-limited and validated.
 
 ## Known limitations

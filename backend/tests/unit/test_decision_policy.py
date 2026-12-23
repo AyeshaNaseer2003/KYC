@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import json
-
-from app.agents.decision_agent import mask_pii, redacted_payload
+from app.agents.decision_agent import template_summary
 from app.agents.decision_policy import DecisionPolicy, decide
 from app.schemas.verification import (
     CheckResult,
-    DocumentFields,
     DocumentResult,
     FaceMatchResult,
     FraudFlag,
@@ -133,16 +130,10 @@ def test_thresholds_are_configurable():
     assert outcome.status == VerificationStatus.MANUAL_REVIEW
 
 
-def test_llm_payload_masks_dates_and_id_numbers():
-    """NFR-04: no personal data in the text sent to the LLM narrator."""
-    document = DocumentResult(
-        fields=DocumentFields(full_name="AYESHA KHAN", id_number="35202-1234567-1"),
-        checks=[CheckResult(code="document_not_expired", label="x", passed=False, detail="expired 2020-01-31")],
-    )
-    outcome = decide(document, FaceMatchResult(), FraudResult())
-    payload = redacted_payload(outcome, document, FaceMatchResult(), FraudResult())
-    text = json.dumps(payload)
-    for secret in ("AYESHA", "35202", "2020-01-31"):
-        assert secret not in text
-    assert "[date]" in text
-    assert mask_pii("ID 35202-1234567-1 issued 14.08.1994, age 32") == "ID [number] issued [date], age 32"
+def test_summary_states_the_outcome_confidence_and_reasons():
+    """FR-09 AC6: the reviewer summary is built from the outcome and its reasons."""
+    expired = [CheckResult(code="document_not_expired", label="Not expired", passed=False, detail="expired 2020-01-31")]
+    outcome = decide(good_document(checks=expired), good_face(), FraudResult())
+    summary = template_summary(outcome)
+    assert summary.startswith(f"Rejected with {outcome.confidence:.0%} confidence.")
+    assert outcome.reasons[0] in summary

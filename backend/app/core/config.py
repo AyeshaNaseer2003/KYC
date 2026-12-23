@@ -70,12 +70,6 @@ class Settings(BaseSettings):
     min_age_years: int = 18
     velocity_max_per_hour: int = 5
 
-    # --- LLM reviewer narrative (optional) ---------------------------------
-    llm_enabled: bool = False
-    llm_model: str = "claude-opus-5-5"
-    llm_effort: Literal["low", "medium", "high"] = "low"
-    llm_timeout_seconds: float = 30.0
-
     # --- Derived helpers ---------------------------------------------------
     @property
     def cors_origin_list(self) -> list[str]:

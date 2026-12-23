@@ -12,4 +12,3 @@ rapidocr_onnxruntime>=1.2,<2
 langgraph>=1.0,<2
 pymongo>=4.13,<5             # AsyncMongoClient
 PyJWT>=2.10,<3
-anthropic>=2.24,<3           # output_config.effort + server-side refusal fallbacks

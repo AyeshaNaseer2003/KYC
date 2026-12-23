@@ -1,18 +1,18 @@
 // Small presentational components shared across pages.
 
 import { useEffect, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 
 import { api } from "../api/client";
-import type { CheckResult, VerificationStatus } from "../api/types";
-import { STATUS_LABEL, STATUS_TONE, TONE_ICON, formatPercent, type Tone } from "../lib/format";
+import type { VerificationStatus } from "../api/types";
+import { STATUS_LABEL, STATUS_TONE, formatPercent, type Tone } from "../lib/format";
+import { AlertIcon, CheckIcon, CrossIcon, LogoGlyph } from "./icons";
 
-/** Colour + icon + text: status is never conveyed by colour alone. */
+/** Soft fill + coloured dot + text: status is never conveyed by colour alone. */
 export function Badge({ tone, children }: { tone: Tone; children: ReactNode }) {
   return (
     <span className={`badge tone-${tone}`}>
-      <span className="badge-icon" aria-hidden="true">
-        {TONE_ICON[tone]}
-      </span>
+      <span className="badge-dot" aria-hidden="true" />
       {children}
     </span>
   );
@@ -22,11 +22,31 @@ export function StatusBadge({ status }: { status: VerificationStatus }) {
   return <Badge tone={STATUS_TONE[status]}>{STATUS_LABEL[status]}</Badge>;
 }
 
-export function Card({ title, actions, children, className = "" }: {
+export function Logo({ to = "/", tag }: { to?: string; tag?: string }) {
+  return (
+    <Link to={to} className="logo" aria-label="KYC Sentinel home">
+      <span className="logo-mark">
+        <LogoGlyph size={18} />
+      </span>
+      <span>KYC Sentinel</span>
+      {tag && <span className="logo-tag">{tag}</span>}
+    </Link>
+  );
+}
+
+export function Card({
+  title,
+  actions,
+  children,
+  className = "",
+  flush = false,
+}: {
   title?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
   className?: string;
+  /** No body padding: for tables that run edge to edge. */
+  flush?: boolean;
 }) {
   return (
     <section className={`card ${className}`}>
@@ -36,8 +56,45 @@ export function Card({ title, actions, children, className = "" }: {
           {actions && <div className="card-actions">{actions}</div>}
         </header>
       )}
-      {children}
+      {flush ? children : <div className="card-body">{children}</div>}
     </section>
+  );
+}
+
+export function PageHeader({
+  title,
+  description,
+  breadcrumbs,
+  meta,
+  actions,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  breadcrumbs?: { label: string; to?: string }[];
+  meta?: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <header className="page-header">
+      <div className="page-header-text">
+        {breadcrumbs && (
+          <nav className="breadcrumbs" aria-label="Breadcrumb">
+            {breadcrumbs.map((crumb, i) => (
+              <span key={crumb.label} style={{ display: "contents" }}>
+                {i > 0 && <span aria-hidden="true">/</span>}
+                {crumb.to ? <Link to={crumb.to}>{crumb.label}</Link> : <span>{crumb.label}</span>}
+              </span>
+            ))}
+          </nav>
+        )}
+        <div className="title-row">
+          {typeof title === "string" ? <h1>{title}</h1> : title}
+        </div>
+        {description && <p className="muted">{description}</p>}
+        {meta && <div className="meta-row">{meta}</div>}
+      </div>
+      {actions && <div className="actions">{actions}</div>}
+    </header>
   );
 }
 
@@ -46,7 +103,7 @@ export function ScoreBar({ label, value, invert = false }: { label: string; valu
   const good = invert ? 1 - value : value;
   const tone: Tone = good >= 0.8 ? "good" : good >= 0.5 ? "warning" : "critical";
   return (
-    <div className="score-bar">
+    <div>
       <div className="score-bar-head">
         <span>{label}</span>
         <strong>{formatPercent(value)}</strong>
@@ -65,24 +122,14 @@ export function ScoreBar({ label, value, invert = false }: { label: string; valu
   );
 }
 
-export function CheckList({ checks }: { checks: CheckResult[] }) {
-  if (!checks.length) return <p className="muted">No checks were run.</p>;
+/** Round status mark for a check: tick, cross or dash, plus hidden text for screen readers. */
+export function CheckMark({ passed }: { passed: boolean | null }) {
+  const tone: Tone = passed === null ? "neutral" : passed ? "good" : "critical";
   return (
-    <ul className="check-list">
-      {checks.map((check) => {
-        const tone: Tone = check.passed === null ? "neutral" : check.passed ? "good" : "critical";
-        const word = check.passed === null ? "Not evaluated" : check.passed ? "Passed" : "Failed";
-        return (
-          <li key={check.code}>
-            <Badge tone={tone}>{word}</Badge>
-            <div>
-              <div className="check-label">{check.label}</div>
-              <div className="check-detail">{check.detail}</div>
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+    <span className={`check-icon tone-${tone}`}>
+      {passed === null ? "–" : passed ? <CheckIcon size={13} /> : <CrossIcon size={13} />}
+      <span className="visually-hidden">{passed === null ? "not evaluated" : passed ? "passed" : "failed"}</span>
+    </span>
   );
 }
 
@@ -100,7 +147,8 @@ export function ErrorBanner({ error }: { error: unknown }) {
   const message = error instanceof Error ? error.message : String(error);
   return (
     <div className="banner banner-error" role="alert">
-      <span aria-hidden="true">⚠</span> {message}
+      <AlertIcon size={18} />
+      <span>{message}</span>
     </div>
   );
 }

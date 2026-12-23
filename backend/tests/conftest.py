@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from app.agents.llm import DisabledNarrator
 from app.core.config import Settings
 from app.db.memory import InMemoryRepository
 from app.main import create_app
@@ -46,7 +45,7 @@ def repository() -> InMemoryRepository:
 @pytest.fixture
 def container(settings, ocr, repository):
     components = VisionComponents(card_detector=FakeCardDetector(), ocr=ocr, faces=fake_toolkit())
-    return build_container(settings, repository=repository, components=components, narrator=DisabledNarrator())
+    return build_container(settings, repository=repository, components=components)
 
 
 @pytest.fixture

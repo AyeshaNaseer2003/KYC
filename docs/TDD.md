@@ -12,13 +12,13 @@
 
 | Level | Location | Count | What it proves |
 |---|---|---|---|
-| Unit | `backend/tests/unit/` | 54 | Algorithms and rules: extraction, MRZ, dates, vision geometry, decision policy, security, fraud rules, statistics |
+| Unit | `backend/tests/unit/` | 62 | Algorithms and rules: extraction, MRZ, dates, vision geometry, decision policy, security, fraud rules, statistics |
 | Pipeline integration | `backend/tests/integration/test_pipeline.py` | 9 | The whole LangGraph graph decides the scenario correctly |
-| API integration | `backend/tests/integration/test_api.py` | 20 | The HTTP contract in [API.md](API.md): status codes, auth rules, error envelope, response shapes |
-| Frontend unit | `frontend/src/lib/format.test.ts` | 7 | Formatting, status-to-tone mapping, query building |
+| API integration | `backend/tests/integration/test_api.py` | 22 | The HTTP contract in [API.md](API.md): status codes, auth rules, error envelope, response shapes |
+| Frontend unit | `frontend/src/lib/format.test.ts` | 9 | Formatting, status-to-tone mapping, face-match strength labels, initials, query building |
 | Smoke (manual) | §5 | none | Real models on a specimen card, and the browser flow with a fake camera |
 
-**Total automated: 83 backend + 7 frontend = 90 tests.**
+**Total automated: 93 backend + 9 frontend = 102 tests.**
 
 ## 3. Test doubles: the marker technique
 
@@ -42,7 +42,7 @@ Helpers:
 
 These fakes go through the **real** agents, the real graph, the real decision policy, the real repository and the real HTTP layer. Only the neural networks are replaced.
 
-`conftest.py` assembles the system with `build_container(settings, repository=InMemoryRepository(), components=VisionComponents(fakes...), narrator=DisabledNarrator())`, the same composition root that production uses.
+`conftest.py` assembles the system with `build_container(settings, repository=InMemoryRepository(), components=VisionComponents(fakes...))`, the same composition root that production uses.
 
 ## 4. Test catalogue
 
@@ -94,7 +94,7 @@ These fakes go through the **real** agents, the real graph, the real decision po
 | `test_low_confidence_with_missing_evidence_goes_to_review_not_rejection` | Low confidence with missing evidence means review |
 | `test_rejection_takes_precedence_and_keeps_review_reasons` | Precedence; every reason is kept |
 | `test_thresholds_are_configurable` | `DecisionPolicy` overrides |
-| `test_llm_payload_masks_dates_and_id_numbers` | NFR-04: no PII reaches the LLM |
+| `test_summary_states_the_outcome_confidence_and_reasons` | FR-09 AC6: the reviewer summary states the outcome, the confidence and the reasons |
 
 ### 4.4 Unit: services (`tests/unit/test_services.py`, FR-08, FR-10, FR-12, NFR-03)
 
@@ -111,6 +111,8 @@ These fakes go through the **real** agents, the real graph, the real decision po
 | `test_risk_aggregation_is_monotonic` | The noisy-OR properties |
 | `test_compute_stats` | The dashboard aggregates |
 | `test_env_example_is_a_valid_configuration` | Copying `.env.example` to `.env` gives a configuration that loads (values arrive as text) |
+| `test_face_match_strength_is_a_coarse_label` | Similarity becomes strong / good / weak / no match / not compared (parametrised) |
+| `test_submission_details_hide_tamper_check_details` | A failed MRZ check's detail is hidden from the user; other details are kept |
 | `test_obsolete_settings_in_env_are_ignored` | An older `.env` that still has the removed liveness settings loads without error |
 
 ### 4.5 Pipeline scenarios (`tests/integration/test_pipeline.py`, FR-01, FR-05 to FR-11)
@@ -138,7 +140,9 @@ These fakes go through the **real** agents, the real graph, the real decision po
 | `test_api_key_cannot_use_admin_endpoints` | `403` |
 | `test_invalid_api_key_is_rejected` | `401` |
 | `test_production_refuses_default_secrets` | NFR-03 startup guard |
-| `test_anonymous_submission_returns_receipt_only` | No scores or flags leak |
+| `test_anonymous_submission_returns_receipt_only` | No score, threshold, confidence or flag anywhere in the response; `no-store`; the public receipt has no `details` |
+| `test_submitter_sees_their_own_extracted_data` | Fields, OCR text, checks, face-match strength and the three preview images |
+| `test_submitter_sees_a_coarse_face_result` | An impostor gets `no_match`; a selfie without a face gets `not_compared` |
 | `test_api_key_client_gets_full_detail` | Full result; channel `api:<label>`; no embedding or hash |
 | `test_anonymous_cannot_read_full_detail` | `401` |
 | `test_upload_validation` | A corrupt or non-image document, a too-small selfie, a missing selfie |

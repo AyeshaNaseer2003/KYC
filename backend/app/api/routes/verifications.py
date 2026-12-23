@@ -37,8 +37,9 @@ async def _read_upload(upload: UploadFile, field: str) -> bytes:
     summary="Submit an identity verification",
     responses={
         201: {
-            "description": "Anonymous callers receive a VerificationReceipt; API-key and admin callers "
-            "receive the full VerificationDetail.",
+            "description": "Anonymous callers receive a VerificationReceipt with `details` (their extracted "
+            "data, document checks and a face-match strength); API-key and admin callers receive the full "
+            "VerificationDetail.",
             "content": {
                 "application/json": {
                     "schema": {
@@ -54,6 +55,7 @@ async def _read_upload(upload: UploadFile, field: str) -> bytes:
 )
 async def create_verification(
     request: Request,
+    response: Response,
     container: ContainerDep,
     principal: SubmitterDep,
     document: Annotated[UploadFile, File(description="Photo of the ID card / passport (front)")],
@@ -71,9 +73,13 @@ async def create_verification(
         ),
     )
     record = await container.verifications.submit(submission)
+    # The response carries personal data from the document; keep it out of caches.
+    response.headers["Cache-Control"] = "no-store"
     if principal.is_trusted:
         return to_detail(record, container.settings.api_prefix)
-    return to_receipt(record)
+    receipt = to_receipt(record)
+    receipt.details = await container.verifications.submission_details(record)
+    return receipt
 
 
 @router.get("", response_model=VerificationPage, summary="List verifications (admin)")

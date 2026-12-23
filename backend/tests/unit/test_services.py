@@ -11,8 +11,16 @@ import pytest
 from app.agents.fraud_agent import FraudAgent, aggregate_risk
 from app.core.errors import AuthError
 from app.core.security import create_access_token, decode_access_token, hash_id_number, resolve_api_key
-from app.schemas.verification import ClientInfo, DocumentFields, DocumentResult, FraudFlag, Severity
-from app.services.verification_service import compute_stats
+from app.schemas.verification import (
+    CheckResult,
+    ClientInfo,
+    DocumentFields,
+    DocumentResult,
+    FaceMatchResult,
+    FraudFlag,
+    Severity,
+)
+from app.services.verification_service import compute_stats, face_match_strength, to_submission_details
 from tests.fakes import fake_toolkit
 
 pytestmark = pytest.mark.anyio
@@ -175,3 +183,45 @@ async def test_obsolete_settings_in_env_are_ignored(tmp_path):
     env = tmp_path / ".env"
     env.write_text("LIVENESS_YAW_SIGN=1\nMIN_SELFIE_FRAMES=3\nCHALLENGE_TTL_SECONDS=180\nMIN_AGE_YEARS=21\n")
     assert Settings(_env_file=env).min_age_years == 21
+
+
+# ------------------------------------------------------- end-user details ----
+@pytest.mark.parametrize(
+    ("face", "expected"),
+    [
+        (None, "not_compared"),
+        (FaceMatchResult(available=False), "not_compared"),
+        (FaceMatchResult(available=True, similarity=None), "not_compared"),
+        (FaceMatchResult(available=True, similarity=0.7, matched=True, score=1.0), "strong"),
+        (FaceMatchResult(available=True, similarity=0.4, matched=True, score=0.76), "good"),
+        (FaceMatchResult(available=True, similarity=0.3, matched=False, score=0.4), "weak"),
+        (FaceMatchResult(available=True, similarity=0.1, matched=False, score=0.0), "no_match"),
+    ],
+)
+def test_face_match_strength_is_a_coarse_label(face, expected):
+    assert face_match_strength(face) == expected
+
+
+def test_submission_details_hide_tamper_check_details():
+    document = DocumentResult(
+        checks=[
+            CheckResult(
+                code="mrz_consistency", label="Printed data matches the MRZ", passed=False, detail="name differs"
+            ),
+            CheckResult(code="document_not_expired", label="Document is not expired", passed=True, detail="valid"),
+            CheckResult(code="mrz_checksum", label="MRZ check digits", passed=None, detail="No MRZ on document"),
+        ]
+    )
+    now = datetime.now(UTC)
+    record = {
+        "_id": "x",
+        "status": "manual_review",
+        "created_at": now,
+        "updated_at": now,
+        "client": ClientInfo().model_dump(),
+        "document": document.model_dump(),
+    }
+    checks = {c.code: c for c in to_submission_details(record, {}).checks}
+    assert checks["mrz_consistency"].passed is False and checks["mrz_consistency"].detail == ""
+    assert checks["document_not_expired"].detail == "valid"
+    assert checks["mrz_checksum"].detail == "No MRZ on document"  # only failures are hidden

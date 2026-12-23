@@ -10,7 +10,7 @@ from app import __version__
 from app.api.deps import AdminDep, ContainerDep
 from app.core.errors import AuthError
 from app.core.security import create_access_token, verify_admin_credentials
-from app.schemas.common import ComponentHealth, HealthResponse, LoginRequest, MeResponse, StatsResponse, TokenResponse
+from app.schemas.common import HealthResponse, LoginRequest, MeResponse, StatsResponse, TokenResponse
 
 auth_router = APIRouter(prefix="/auth", tags=["auth"])
 stats_router = APIRouter(tags=["admin"])
@@ -39,11 +39,6 @@ async def stats(container: ContainerDep, _: AdminDep, days: Annotated[int, Query
 async def health(container: ContainerDep) -> HealthResponse:
     db_ok = await container.repository.ping()
     components = container.components.health()
-    components["llm_narrator"] = ComponentHealth(
-        name=container.settings.llm_model if container.narrator.enabled else "template",
-        available=container.narrator.enabled,
-        detail="" if container.narrator.enabled else "Set LLM_ENABLED=true to use Claude summaries",
-    )
     return HealthResponse(
         status="ok" if db_ok else "degraded",
         version=__version__,

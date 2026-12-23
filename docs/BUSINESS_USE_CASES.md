@@ -4,6 +4,18 @@ KYC Sentinel answers one question in a few seconds, without a human: **is the pe
 
 The same building blocks apply to many industries: document AI, face biometrics, cross-submission fraud intelligence, and an explainable multi-agent decision. This page maps them to the industries in our portfolio.
 
+## Portfolio fit at a glance
+
+Of the 22 use cases in our Agentic AI target list, KYC Sentinel is a working implementation of three:
+
+| Priority | Industry | Use case | What KYC Sentinel demonstrates |
+|---|---|---|---|
+| High | Banking, Finance & FinTech | **Fraud Detection** | Catches identity fraud at onboarding: stolen IDs (the same ID number with a different face), synthetic identities (one face behind several ID numbers), repeat attempts after a rejection, bulk submissions from one address, and expired, tampered or photocopied documents. Every flag has a severity and links to the related cases. |
+| High | Technology & Enterprise Automation | **Multi-Agent Systems** | Four specialised agents (document, face match, fraud, decision) orchestrated as a LangGraph graph, with a shared typed state, per-agent error containment and a full audit trace of every run. |
+| High | Technology & Enterprise Automation | **Business Process Automation** | Automates the identity check in customer onboarding: clear cases are verified or rejected in seconds, and only uncertain cases reach a human, through a review queue with the evidence and the reasons. |
+
+The industry sections in §2 show where the same platform can be offered as a product in each target industry. They are sales opportunities for identity verification, not implementations of the other use cases on the list.
+
 ## 1. What the platform delivers
 
 | Capability | Business value |
@@ -62,7 +74,7 @@ The same building blocks apply to many industries: document AI, face biometrics,
 | **Clinical-trial enrolment** | Make sure each participant enrols only once (face-reuse detection) and meets the age criteria. |
 | **Clinician credentialing** | Verify the identity of locum or remote clinicians during onboarding. |
 
-Privacy features matter most here: the minimal evidence that is kept, the erasure endpoint, and an LLM that only sees redacted data.
+Privacy features matter most here: the minimal evidence that is kept, the erasure endpoint, and processing that stays on your own servers.
 
 ### 2.4 Technology and enterprise automation (high priority)
 
@@ -74,7 +86,7 @@ KYC Sentinel is itself a **reference architecture for production multi-agent sys
 - typed contracts between agents,
 - each agent's failures contained,
 - a deterministic policy layer for decisions that matter,
-- an LLM used only where it is safe (narrative), with redaction,
+- every outcome explained with its reasons,
 - full traces for every run.
 
 | Use case | How KYC Sentinel is used |
@@ -154,5 +166,5 @@ The dashboard reports `auto_decision_rate`, the counts per status and the top fr
 ## 6. Why this project is a strong portfolio piece
 
 - **The whole AI product lifecycle:** computer vision, OCR, biometrics and multi-agent orchestration, plus a web app, an API, a database, tests, CI and documentation.
-- **Responsible AI in practice:** a deterministic decision layer, a redacted LLM, explainability, privacy, documented model licences and accuracy caveats.
+- **Responsible AI in practice:** a deterministic decision layer, explainability, privacy, documented model licences and accuracy caveats.
 - **Built to adapt:** pluggable models (YOLO, PaddleOCR, ArcFace), configurable policy, and a documented way to add new agents ([AGENTS.md §6](AGENTS.md#6-extending-the-pipeline)).

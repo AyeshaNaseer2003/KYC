@@ -12,7 +12,6 @@ flowchart LR
     AG --> MOD[(ONNX / YOLO / OCR models)]
     API --> DB[(MongoDB)]
     API --> FS[(Evidence storage<br/>local disk)]
-    AG -. optional, redacted .-> CL[Claude API]
 ```
 
 The API and the agents run in the same Python process. The agent graph is an in-process library call, not a separate service. This keeps latency low (no image is passed over a network) and keeps deployment to a single container. Section 8 covers scaling.
@@ -23,7 +22,7 @@ The API and the agents run in the same Python process. The agent graph is an in-
 backend/app
 ├── api/          HTTP only: routing, auth dependencies, response shaping
 ├── services/     use cases: VerificationService, DI container, model loading
-├── agents/       LangGraph graph, 4 agents, pure decision policy, LLM narrator
+├── agents/       LangGraph graph, 4 agents, pure decision policy
 ├── vision/       image algorithms: card detection, OCR adapters, faces, quality
 ├── extraction/   text algorithms: dates, MRZ, ID formats, layout-aware field extraction
 ├── db/           repository protocol + MongoDB + in-memory implementations
@@ -37,7 +36,7 @@ Dependency rules:
 - `api` → `services` → `agents` → `vision` and `extraction`. Every layer may use `schemas` and `core`.
 - `vision` and `extraction` are plain functions and classes, independent of FastAPI and LangGraph. They are unit-tested in isolation.
 - Agents receive their collaborators (a detector, OCR, a face toolkit, a repository) through their constructors. Tests replace them with deterministic fakes; see [TDD.md](TDD.md).
-- `services/container.py` is the single composition root. `build_container(settings, repository=, components=, narrator=)` wires everything, and tests override any part of it.
+- `services/container.py` is the single composition root. `build_container(settings, repository=, components=)` wires everything, and tests override any part of it.
 
 ## 3. Request flow: `POST /verifications`
 
@@ -62,7 +61,7 @@ sequenceDiagram
     S->>FS: save 3 JPEGs (document, portrait, selfie)
     S->>DB: update with results, hashed ID, embedding
     S-->>R: record
-    R-->>C: 201 receipt (anonymous) or full detail (key or admin)
+    R-->>C: 201 receipt + own details (anonymous) or full detail (key or admin)
 ```
 
 CPU-heavy work runs off the event loop, so the server keeps answering other requests during a verification. Image decoding and saving use `asyncio.to_thread`. The vision agents are synchronous, and LangGraph's `ainvoke` runs synchronous nodes in its thread pool.
@@ -142,10 +141,9 @@ Indexes:
 | Authorisation | `AdminDep`, `TrustedDep` (key or admin), `SubmitterDep` (rate-limited, optional key requirement) | `api/deps.py` |
 | Credential comparison | `hmac.compare_digest` for the admin password and API keys | `core/security.py` |
 | Abuse | Sliding-window rate limiter per IP address or key; per-IP velocity flag in the fraud agent | `core/rate_limit.py`, `agents/fraud_agent.py` |
-| Information leakage | Anonymous callers get a receipt only; embeddings and hashes are stripped from every response | `services/verification_service.py` |
+| Information leakage | Anonymous callers get a receipt and their own extracted data, with a coarse face-match label instead of scores; no thresholds or fraud flags; embeddings and hashes are stripped from every response | `services/verification_service.py` |
 | Secret hygiene | Startup refuses `ENVIRONMENT=production` with default secrets | `main.py`, `core/config.py` |
 | Upload safety | Size limits, image decode validation, dimension caps, content-type check | `services/verification_service.py`, `vision/image_io.py` |
-| LLM data exposure | `redacted_payload()` sends only scores, check codes and labels, and flag codes. No PII, no images. | `agents/decision_agent.py` |
 
 ## 8. Deployment
 

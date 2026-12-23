@@ -111,7 +111,6 @@ export interface DecisionResult {
   component_scores: ComponentScores;
   reasons: string[];
   summary: string;
-  summary_source: "llm" | "template";
   decided_by: "agent" | "reviewer";
 }
 
@@ -155,6 +154,28 @@ export interface VerificationDetail {
   error: string | null;
 }
 
+/** Coarse face-match result shown to end users instead of the similarity score. */
+export type FaceMatchStrength = "strong" | "good" | "weak" | "no_match" | "not_compared";
+
+export interface CheckSummary {
+  code: string;
+  label: string;
+  passed: boolean | null;
+  detail: string;
+}
+
+/** The submitter's own data; only in the response to POST /verifications. */
+export interface SubmissionDetails {
+  fields: DocumentFields;
+  ocr_text: string[];
+  card_detected: boolean;
+  checks: CheckSummary[];
+  document_face_found: boolean;
+  selfie_face_found: boolean;
+  face_match: FaceMatchStrength;
+  images: Partial<Record<"document" | "document_face" | "selfie", string>>; // JPEG data URLs
+}
+
 export interface VerificationReceipt {
   id: string;
   status: VerificationStatus;
@@ -162,6 +183,7 @@ export interface VerificationReceipt {
   steps: { document: StepResult; face_match: StepResult } | null;
   created_at: string;
   processing_ms: number | null;
+  details?: SubmissionDetails | null;
 }
 
 export interface VerificationListItem {

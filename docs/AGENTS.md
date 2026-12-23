@@ -39,7 +39,7 @@ try:
     update = self.run(state)            # the agent's real work
     status = "ok"
 except Exception as exc:                # any bug or model failure
-    update = self.fallback(state, exc)  # a safe "not available" result
+    update = self.fallback(exc)         # a safe "not available" result
     status = "error"
 update["trace"] = [AgentTrace(agent=self.name, started_at=..., duration_ms=..., status=status, summary=...)]
 ```
@@ -154,7 +154,7 @@ This is a noisy-OR: each flag is independent evidence. The risk is monotonic, so
 
 ### 5.1 Policy (deterministic)
 
-`decide(document, face, fraud, policy) -> PolicyOutcome` is a pure function. It has no I/O and no randomness, and 12 unit tests cover it.
+`decide(document, face, fraud, policy) -> PolicyOutcome` is a pure function. It has no I/O and no randomness, and 11 unit tests cover it.
 
 ```
 confidence = 0.40·document + 0.45·face_match + 0.15·(1 − fraud_risk)
@@ -175,24 +175,18 @@ confidence = 0.40·document + 0.45·face_match + 0.15·(1 − fraud_risk)
 
 Precedence is **rejected > manual review > verified**. A rejection still lists the review reasons, so the reviewer sees the whole picture. The weights and thresholds are configurable (`DecisionPolicy`, `VERIFY_THRESHOLD`, `REJECT_THRESHOLD`).
 
-**Why the policy is rules and not an LLM.** Identity decisions are regulated and must be reproducible and explainable to customers and auditors. An LLM can give different answers for the same input and is open to prompt injection: OCR text from a forged card is attacker-controlled input. The policy is therefore code. The LLM only writes prose, from data the policy has already produced.
+**Why the policy is plain rules.** Identity decisions are regulated and must be reproducible and explainable to customers and auditors: the same evidence must always give the same outcome, and every outcome must be traceable to a rule. Text read from a card is untrusted input (a forged card controls it), so it can only influence the decision through validated fields and checks, never directly.
 
-### 5.2 Reviewer summary (optional LLM)
+### 5.2 Reviewer summary
 
-With `LLM_ENABLED=true`, the decision agent asks Claude (`claude-opus-5-5`, effort `low`) for a 3–5 sentence summary for the human reviewer. [backend/app/agents/llm.py](../backend/app/agents/llm.py) implements it:
-
-- **Input:** `redacted_payload()`, which contains the decision, the confidence, the component scores, the reasons, check codes with pass or fail and details, the face similarity and threshold, and flag codes with severities. Dates and long digit runs in free text are masked (`mask_pii`). **No name, ID number, date of birth, OCR text or image is ever sent.**
-- **Server-side refusal fallback** is enabled (`fallbacks: "default"`). A `refusal` stop reason, a timeout, a connection error or an API error all fall back to the template summary. The decision is unaffected in every case.
-- `decision.summary_source` records whether the summary came from the `llm` or the `template`.
-
-Without the LLM, `template_summary()` produces: *"Sent to manual review with 54% confidence. Cannot compare: no selfie face detected. Overall confidence 54% is below the auto-approval threshold."*
+The decision agent also writes a one-paragraph summary for the human reviewer with `template_summary()`: the outcome, the confidence and the first reasons. For example: *"Sent to manual review with 54% confidence. Cannot compare: no selfie face detected. Overall confidence 54% is below the auto-approval threshold."*
 
 ## 6. Extending the pipeline
 
 To add an agent, for example a barcode reader for the back of the card:
 
-1. Create `agents/barcode_agent.py`, subclassing `Agent` (sync) or `AsyncAgent`, and implement `run(state)` and `fallback(state, exc)`.
+1. Create `agents/barcode_agent.py`, subclassing `Agent` (sync) or `AsyncAgent`, and implement `run(state)` and `fallback(exc)`.
 2. Add its result model to `schemas/verification.py` and its keys to `VerificationState`.
 3. Register it in `AgentSet` and `build_verification_graph()`. For example, add `START → barcode_agent → fraud_agent` to run it in parallel with the document and face-match agents. A node with two incoming edges waits for both. A liveness agent would be added the same way, as a parallel branch that reads `selfie_image`.
 4. Map its failed checks to fraud flags in `CHECK_FLAGS`, and add any decision rules to `decide()`, with tests.
-5. Mirror the result type in `frontend/src/api/types.ts` and render its checks on the detail page with `<CheckList>`.
+5. Mirror the result type in `frontend/src/api/types.ts` and render its checks on the case page ([VerificationDetailPage.tsx](../frontend/src/pages/admin/VerificationDetailPage.tsx)), the same way as the document checks.

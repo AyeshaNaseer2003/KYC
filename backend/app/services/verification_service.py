@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import time
 import uuid
@@ -10,6 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import cv2
 import numpy as np
 
 from app.core.config import Settings
@@ -17,10 +19,14 @@ from app.core.errors import ConflictError, InvalidUploadError, NotFoundError
 from app.db.repository import VerificationRepository
 from app.schemas.common import DailyCount, FlagCount, StatsResponse
 from app.schemas.verification import (
+    CheckSummary,
     ClientInfo,
+    FaceMatchResult,
+    FaceMatchStrength,
     ReviewInfo,
     ReviewRequest,
     StepOutcome,
+    SubmissionDetails,
     VerificationDetail,
     VerificationListItem,
     VerificationPage,
@@ -184,6 +190,21 @@ class VerificationService:
             raise NotFoundError(f"No '{kind}' image stored for verification {vid}")
         return data
 
+    async def submission_details(self, record: dict[str, Any]) -> SubmissionDetails | None:
+        """The end user's view of their own submission (see ``SubmissionDetails``)."""
+        if not record.get("document"):
+            return None
+        images = await asyncio.to_thread(self._preview_images, record["_id"])
+        return to_submission_details(record, images)
+
+    def _preview_images(self, vid: str) -> dict[str, str]:
+        previews = {}
+        for kind, max_side in PREVIEW_MAX_SIDE.items():
+            data = self.storage.load(vid, kind)
+            if data:
+                previews[kind] = jpeg_data_url(data, max_side)
+        return previews
+
     # ------------------------------------------------------------------
     # Commands
     # ------------------------------------------------------------------
@@ -255,6 +276,57 @@ def to_receipt(record: dict[str, Any]) -> VerificationReceipt:
         steps=steps,
         created_at=record["created_at"],
         processing_ms=record.get("processing_ms"),
+    )
+
+
+# Previews sent back to the submitter are downscaled to keep the response small.
+PREVIEW_MAX_SIDE = {"document": 720, "document_face": 320, "selfie": 320}
+
+# When one of these checks fails, the end user sees that it failed but not the
+# detail: it says which MRZ field disagrees, which would help repair a forgery.
+TAMPER_CHECKS = {"mrz_checksum", "mrz_consistency"}
+
+
+def jpeg_data_url(data: bytes, max_side: int) -> str:
+    image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if image is not None and max(image.shape[:2]) > max_side:
+        scale = max_side / max(image.shape[:2])
+        image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    if image is not None:
+        data = encode_jpeg(image, quality=82)
+    return "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")
+
+
+def face_match_strength(face: FaceMatchResult | None) -> FaceMatchStrength:
+    """A coarse label instead of the similarity, so thresholds cannot be probed."""
+    if face is None or not face.available or face.similarity is None:
+        return "not_compared"
+    if face.matched:
+        return "strong" if face.score >= 0.925 else "good"  # 0.925 ~ match threshold + 0.15
+    return "weak" if face.score > 0 else "no_match"  # score 0 = below the mismatch threshold
+
+
+def to_submission_details(record: dict[str, Any], images: dict[str, str]) -> SubmissionDetails:
+    detail = to_detail(record, "")
+    doc, face = detail.document, detail.face_match
+    assert doc is not None
+    return SubmissionDetails(
+        fields=doc.fields,
+        ocr_text=doc.ocr_lines,
+        card_detected=doc.card_detected,
+        checks=[
+            CheckSummary(
+                code=c.code,
+                label=c.label,
+                passed=c.passed,
+                detail="" if c.code in TAMPER_CHECKS and c.passed is False else c.detail,
+            )
+            for c in doc.checks
+        ],
+        document_face_found=bool(face and face.document_face_found) or doc.face_found,
+        selfie_face_found=bool(face and face.selfie_face_found),
+        face_match=face_match_strength(face),
+        images=images,
     )
 
 

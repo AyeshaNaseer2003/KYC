@@ -3,7 +3,7 @@
 // between stacked segments, hairline grid, text in text inks (never series colour),
 // legend + per-column tooltip + table view so no value depends on hover or colour.
 
-import { useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import type { DailyCount } from "../api/types";
 import { formatCount, formatDate, humanizeCode, niceMax } from "../lib/format";
@@ -37,6 +37,20 @@ function tooltipPosition(fraction: number): CSSProperties {
   return { left: `${fraction * 100}%`, transform: `translateX(${shift})` };
 }
 
+/** Width of an element in CSS pixels, kept up to date, so SVG text stays at its real size. */
+function useWidth<T extends HTMLElement>(fallback: number) {
+  const ref = useRef<T>(null);
+  const [width, setWidth] = useState(fallback);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.max(280, Math.round(entry.contentRect.width))));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
+
 function shortDay(iso: string): string {
   return new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
@@ -44,10 +58,10 @@ function shortDay(iso: string): string {
 export function DailyOutcomesChart({ data }: { data: DailyCount[] }) {
   const [hover, setHover] = useState<number | null>(null);
   const [showTable, setShowTable] = useState(false);
+  const [canvasRef, W] = useWidth<HTMLDivElement>(720);
 
-  const W = 720;
-  const H = 240;
-  const pad = { top: 12, right: 8, bottom: 28, left: 36 };
+  const H = 220;
+  const pad = { top: 12, right: 8, bottom: 28, left: 32 };
   const plotW = W - pad.left - pad.right;
   const plotH = H - pad.top - pad.bottom;
   const totals = data.map((d) => OUTCOMES.reduce((sum, o) => sum + d[o.key], 0));
@@ -56,7 +70,7 @@ export function DailyOutcomesChart({ data }: { data: DailyCount[] }) {
   const barW = Math.min(24, band * 0.6);
   const y = (v: number) => pad.top + plotH - (v / yMax) * plotH;
   const ticks = [0, yMax / 2, yMax];
-  const labelEvery = data.length > 10 ? 2 : 1;
+  const labelEvery = Math.max(1, Math.ceil(data.length / Math.max(2, Math.floor(plotW / 64))));
 
   return (
     <div className="chart">
@@ -69,7 +83,7 @@ export function DailyOutcomesChart({ data }: { data: DailyCount[] }) {
             </li>
           ))}
         </ul>
-        <button type="button" className="btn btn-ghost btn-small" onClick={() => setShowTable((s) => !s)}>
+        <button type="button" className="btn btn-secondary btn-small" onClick={() => setShowTable((s) => !s)}>
           {showTable ? "Show chart" : "Show table"}
         </button>
       </div>
@@ -102,8 +116,8 @@ export function DailyOutcomesChart({ data }: { data: DailyCount[] }) {
           </tbody>
         </table>
       ) : (
-        <div className="chart-canvas">
-          <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Daily verification outcomes, stacked by result">
+        <div className="chart-canvas" ref={canvasRef}>
+          <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Daily verification outcomes, stacked by result">
             {ticks.map((t) => (
               <g key={t}>
                 <line x1={pad.left} x2={W - pad.right} y1={y(t)} y2={y(t)} className={t === 0 ? "axis" : "grid"} />
@@ -183,10 +197,12 @@ export function TopFlagsChart({ flags }: { flags: { code: string; count: number 
     <ul className="hbar-list" aria-label="Most frequent fraud signals">
       {flags.map((flag) => (
         <li key={flag.code} title={`${humanizeCode(flag.code)}: ${flag.count}`}>
-          <span className="hbar-label">{humanizeCode(flag.code)}</span>
+          <span className="hbar-head">
+            <span className="hbar-label">{humanizeCode(flag.code)}</span>
+            <span className="hbar-value">{formatCount(flag.count)}</span>
+          </span>
           <span className="hbar-track">
             <span className="hbar-fill" style={{ width: `${(flag.count / max) * 100}%` }} />
-            <span className="hbar-value">{formatCount(flag.count)}</span>
           </span>
         </li>
       ))}

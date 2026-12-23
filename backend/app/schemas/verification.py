@@ -137,7 +137,6 @@ class DecisionResult(BaseModel):
     component_scores: ComponentScores
     reasons: list[str] = Field(default_factory=list)
     summary: str = ""
-    summary_source: Literal["llm", "template"] = "template"
     decided_by: Literal["agent", "reviewer"] = "agent"
 
 
@@ -172,11 +171,44 @@ class StepOutcome(BaseModel):
     face_match: Literal["passed", "failed", "review"]
 
 
+FaceMatchStrength = Literal["strong", "good", "weak", "no_match", "not_compared"]
+
+
+class CheckSummary(BaseModel):
+    """A check as shown to the end user: no score or weight."""
+
+    code: str
+    label: str
+    passed: bool | None
+    detail: str = ""
+
+
+class SubmissionDetails(BaseModel):
+    """What the person who just submitted may see about their own submission.
+
+    Returned only in the response to ``POST /verifications``, never by the public
+    receipt endpoint, which anyone holding the id can call. Exact face similarity,
+    thresholds, confidence and fraud signals are deliberately absent: they would let
+    an attacker tune a forged photo until it just passes.
+    """
+
+    fields: DocumentFields
+    ocr_text: list[str] = Field(default_factory=list)
+    card_detected: bool = False
+    checks: list[CheckSummary] = Field(default_factory=list)
+    document_face_found: bool = False
+    selfie_face_found: bool = False
+    face_match: FaceMatchStrength = "not_compared"
+    # JPEG data URLs keyed by kind: "document", "document_face", "selfie".
+    images: dict[str, str] = Field(default_factory=dict)
+
+
 class VerificationReceipt(BaseModel):
     """Minimal result returned to anonymous end users.
 
     It intentionally hides fraud signals and scoring internals so that
-    fraudsters cannot probe the system.
+    fraudsters cannot probe the system. ``details`` is filled only in the
+    response to the submission itself.
     """
 
     id: str
@@ -185,6 +217,7 @@ class VerificationReceipt(BaseModel):
     steps: StepOutcome | None = None
     created_at: datetime
     processing_ms: float | None = None
+    details: SubmissionDetails | None = None
 
 
 class VerificationDetail(BaseModel):

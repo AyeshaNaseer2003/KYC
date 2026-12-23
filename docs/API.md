@@ -22,7 +22,7 @@ The API recognises three kinds of caller. The headers a request carries decide w
 
 | Caller | How | Can do |
 |---|---|---|
-| **Anonymous** | No auth header | Submit verifications (receives a **receipt** only), read a receipt |
+| **Anonymous** | No auth header | Submit verifications (receives a **receipt** with their own extracted data, but no scores), read a receipt |
 | **API-key client** | `X-API-Key: <key>` | Everything anonymous callers can do, plus receive the **full result**, read any verification by id and download its images |
 | **Admin** | `Authorization: Bearer <jwt>` | Everything: list and search, statistics, manual review, delete |
 
@@ -31,7 +31,7 @@ The API recognises three kinds of caller. The headers a request carries decide w
 - **Rate limiting:** `POST /verifications` allows `RATE_LIMIT_PER_MINUTE` requests per minute, per IP address for anonymous callers and per key for API-key clients.
 - **`REQUIRE_API_KEY=true`** refuses anonymous submissions with `401 api_key_required`. Use it when only your backend should call the API.
 
-> **Why anonymous callers get only a receipt.** If the end user could see scores and fraud flags, an attacker could submit variations of a forgery until it passes. The receipt says only "verified", "rejected" or "under review", with a per-step outcome.
+> **Why anonymous callers get a receipt and not the full result.** If the end user could see scores, thresholds and fraud flags, an attacker could submit variations of a forgery until it just passes. The receipt gives the outcome and a per-step result. The response to the submission also carries `details`: what was read from the user's own ID, the document checks, and a coarse face-match strength instead of the similarity score.
 
 ## 2. Endpoint summary
 
@@ -43,7 +43,7 @@ The API recognises three kinds of caller. The headers a request carries decide w
 | `POST` | `/verifications` | none / key / admin | Submit a document image and a selfie |
 | `GET` | `/verifications` | admin | List, filter and search verifications |
 | `GET` | `/verifications/{id}` | key / admin | Full result |
-| `GET` | `/verifications/{id}/receipt` | none | End-user receipt (status only) |
+| `GET` | `/verifications/{id}/receipt` | none | End-user receipt (status only, no `details`) |
 | `GET` | `/verifications/{id}/images/{kind}` | key / admin | Evidence image (JPEG) |
 | `POST` | `/verifications/{id}/review` | admin | Record a manual decision |
 | `DELETE` | `/verifications/{id}` | admin | Erase a record and its images |
@@ -65,8 +65,7 @@ Every `{id}` is a lowercase UUID. A malformed id returns `422`; an unknown one r
     "card_detector":    { "name": "opencv-contour", "available": true, "detail": "" },
     "ocr":              { "name": "rapidocr", "available": true, "detail": "" },
     "face_detector":    { "name": "yunet", "available": true, "detail": "" },
-    "face_recognition": { "name": "sface", "available": true, "detail": "" },
-    "llm_narrator":     { "name": "template", "available": false, "detail": "Set LLM_ENABLED=true to use Claude summaries" }
+    "face_recognition": { "name": "sface", "available": true, "detail": "" }
   }
 }
 ```
@@ -113,11 +112,39 @@ The request is synchronous: the response arrives when every agent has finished (
   "message": "Your submission is being reviewed by our team. We will notify you shortly.",
   "steps": { "document": "passed", "face_match": "review" },
   "created_at": "2026-12-22T10:01:12.415Z",
-  "processing_ms": 2512.4
+  "processing_ms": 2512.4,
+  "details": {
+    "fields": {
+      "full_name": "ALEX SAMPLE", "id_number": "12345-6789012-3",
+      "date_of_birth": "1994-08-14", "issue_date": "2022-12-23", "expiry_date": "2032-12-20",
+      "nationality": null, "sex": null, "document_type": "national_id"
+    },
+    "ocr_text": ["REPUBLIC OF DEMOLAND", "NATIONAL IDENTITY CARD", "Name", "ALEX SAMPLE", "..."],
+    "card_detected": true,
+    "checks": [
+      { "code": "document_not_expired", "label": "Document is not expired", "passed": true, "detail": "valid until 2032-12-20" },
+      { "code": "mrz_checksum", "label": "MRZ check digits are valid", "passed": null, "detail": "No MRZ on document" }
+    ],
+    "document_face_found": true,
+    "selfie_face_found": true,
+    "face_match": "weak",
+    "images": {
+      "document": "data:image/jpeg;base64,/9j/4AAQ...",
+      "document_face": "data:image/jpeg;base64,/9j/4AAQ...",
+      "selfie": "data:image/jpeg;base64,/9j/4AAQ..."
+    }
+  }
 }
 ```
 
 `status` is one of `verified`, `rejected`, `manual_review`, `error` or `processing`. Each value in `steps` is `passed`, `failed` or `review`.
+
+`details` shows the user their own submission. It is `null` when the document could not be analysed.
+
+- `face_match` is a coarse label: `strong`, `good`, `weak` (a reviewer will decide), `no_match`, or `not_compared` (no face found in one of the photos). The similarity score and threshold are never sent.
+- When `mrz_checksum` or `mrz_consistency` fails, its `detail` is left empty, because it would say which field of a forged MRZ is wrong.
+- `images` are downscaled JPEG data URLs, so a page can show them without authentication.
+- `details` is returned **only** in this response, which is sent with `Cache-Control: no-store`. `GET /verifications/{id}/receipt` never includes it.
 
 **Response `201` for an API-key or admin caller (`VerificationDetail`, abridged):**
 
@@ -155,7 +182,7 @@ The request is synchronous: the response arrives when every agent has finished (
     "component_scores": { "document": 0.94, "face_match": 1.0, "fraud_risk": 0.0 },
     "reasons": ["Document valid and the selfie matches the ID portrait"],
     "summary": "Verified automatically with 98% confidence. ...",
-    "summary_source": "template", "decided_by": "agent"
+    "decided_by": "agent"
   },
   "trace": [
     { "agent": "document_agent", "started_at": "2026-12-22T10:01:12.42Z", "duration_ms": 1840.2, "status": "ok", "summary": "..." },
@@ -217,7 +244,7 @@ Returns the `VerificationDetail` shown above. Partners use it to poll for the re
 
 ### `GET /verifications/{id}/receipt` (public)
 
-Returns the `VerificationReceipt` shown above. A user's page can poll it to see when a review has finished. The unguessable UUID is the only capability it needs, and the receipt exposes nothing sensitive.
+Returns the `VerificationReceipt` shown above, **without** `details`. A user's page can poll it to see when a review has finished. The unguessable UUID is the only capability it needs, and the receipt exposes nothing sensitive.
 
 ### `GET /verifications/{id}/images/{kind}` (key or admin)
 
@@ -351,7 +378,10 @@ const selfie: Blob = await camera.capture();
 // 3. Submit as multipart
 const receipt = await api.submitVerification({ document, selfie });
 // receipt.status: "verified" | "rejected" | "manual_review" | ...
+// receipt.details: fields, OCR text, checks, face-match strength and preview images
 ```
+
+The result step of [frontend/src/pages/VerifyPage.tsx](../frontend/src/pages/VerifyPage.tsx) renders `receipt.details`: the straightened card with the extracted fields and the raw OCR text, the ID photo next to the selfie with a four-step strength meter (`MATCH_STRENGTH` in `lib/format.ts`), and the document checks.
 
 Inside `submitVerification` the form is built like this. The field names must match the FastAPI parameters:
 

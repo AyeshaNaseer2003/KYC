@@ -32,7 +32,7 @@ def needs_review(client):
 def test_health_reports_components(client):
     body = client.get(f"{API}/health").json()
     assert body["status"] == "ok"
-    assert set(body["components"]) >= {"card_detector", "ocr", "face_detector", "face_recognition", "llm_narrator"}
+    assert set(body["components"]) >= {"card_detector", "ocr", "face_detector", "face_recognition"}
 
 
 def test_login_success_and_failure(client):
@@ -80,13 +80,25 @@ def test_production_refuses_default_secrets():
 
 
 # -------------------------------------------------------- submissions ----
+def walk_keys(value) -> set[str]:
+    if isinstance(value, dict):
+        return set(value) | {k for v in value.values() for k in walk_keys(v)}
+    if isinstance(value, list):
+        return {k for v in value for k in walk_keys(v)}
+    return set()
+
+
 def test_anonymous_submission_returns_receipt_only(client, admin_headers):
     response = submit(client)
     assert response.status_code == 201, response.text
+    assert response.headers["cache-control"] == "no-store"
     receipt = response.json()
     assert receipt["status"] == "verified"
     assert receipt["steps"] == {"document": "passed", "face_match": "passed"}
     assert "fraud" not in receipt and "document" not in receipt
+    # No scores, thresholds or fraud signals anywhere, including inside `details`.
+    hidden = {"similarity", "threshold", "confidence", "score", "weight", "fraud", "flags", "risk_score"}
+    assert not walk_keys(receipt) & hidden
 
     detail = client.get(f"{API}/verifications/{receipt['id']}", headers=admin_headers).json()
     assert detail["decision"]["status"] == "verified"
@@ -95,6 +107,27 @@ def test_anonymous_submission_returns_receipt_only(client, admin_headers):
 
     public = client.get(f"{API}/verifications/{receipt['id']}/receipt").json()
     assert public["status"] == "verified"
+    assert public["details"] is None  # personal data only in the submission response
+
+
+def test_submitter_sees_their_own_extracted_data(client):
+    details = submit(client).json()["details"]
+    assert details["fields"]["full_name"] == "AYESHA KHAN"
+    assert details["fields"]["id_number"] == "35202-1234567-1"
+    assert any("AYESHA KHAN" in line for line in details["ocr_text"])
+    assert {c["code"] for c in details["checks"]} >= {"document_not_expired", "required_fields"}
+    assert details["document_face_found"] and details["selfie_face_found"]
+    assert details["face_match"] == "strong"
+    assert set(details["images"]) == {"document", "document_face", "selfie"}
+    assert all(url.startswith("data:image/jpeg;base64,") for url in details["images"].values())
+
+
+def test_submitter_sees_a_coarse_face_result(client):
+    assert submit(client, selfie_identity=8).json()["details"]["face_match"] == "no_match"
+    no_face = needs_review(client).json()["details"]
+    assert no_face["face_match"] == "not_compared"
+    assert no_face["selfie_face_found"] is False
+    assert "selfie" not in no_face["images"]
 
 
 def test_api_key_client_gets_full_detail(client):
@@ -204,14 +237,13 @@ def test_stats(client, admin_headers):
 def test_rate_limit(settings, ocr, repository):
     from fastapi.testclient import TestClient
 
-    from app.agents.llm import DisabledNarrator
     from app.main import create_app
     from app.services.components import VisionComponents
     from tests.fakes import FakeCardDetector, fake_toolkit
 
     settings.rate_limit_per_minute = 2
     components = VisionComponents(FakeCardDetector(), ocr, fake_toolkit())
-    container = build_container(settings, repository=repository, components=components, narrator=DisabledNarrator())
+    container = build_container(settings, repository=repository, components=components)
     with TestClient(create_app(container=container)) as limited:
         responses = [submit(limited) for _ in range(3)]
     assert [r.status_code for r in responses] == [201, 201, 429]

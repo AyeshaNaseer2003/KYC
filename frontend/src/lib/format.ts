@@ -1,6 +1,6 @@
 // Pure formatting helpers (unit-tested in format.test.ts).
 
-import type { RiskLevel, Severity, StepResult, VerificationStatus } from "../api/types";
+import type { FaceMatchStrength, RiskLevel, Severity, StepResult, VerificationStatus } from "../api/types";
 
 export const STATUS_LABEL: Record<VerificationStatus, string> = {
   verified: "Verified",
@@ -21,14 +21,6 @@ export const STATUS_TONE: Record<VerificationStatus, Tone> = {
   processing: "neutral",
 };
 
-export const TONE_ICON: Record<Tone, string> = {
-  good: "✓",
-  warning: "!",
-  critical: "✕",
-  serious: "⚠",
-  neutral: "…",
-};
-
 export const RISK_TONE: Record<RiskLevel, Tone> = { low: "good", medium: "warning", high: "critical" };
 
 export const SEVERITY_TONE: Record<Severity, Tone> = {
@@ -39,6 +31,15 @@ export const SEVERITY_TONE: Record<Severity, Tone> = {
 };
 
 export const STEP_TONE: Record<StepResult, Tone> = { passed: "good", review: "warning", failed: "critical" };
+
+/** Face-match strength as words, a tone and a 0-4 meter level (no raw score is ever shown). */
+export const MATCH_STRENGTH: Record<FaceMatchStrength, { label: string; hint: string; tone: Tone; level: number }> = {
+  strong: { label: "Strong match", hint: "The selfie clearly shows the person on the ID.", tone: "good", level: 4 },
+  good: { label: "Match", hint: "The selfie matches the person on the ID.", tone: "good", level: 3 },
+  weak: { label: "Weak match", hint: "Not certain enough. A reviewer will compare the photos.", tone: "warning", level: 2 },
+  no_match: { label: "No match", hint: "The selfie does not appear to show the person on the ID.", tone: "critical", level: 1 },
+  not_compared: { label: "Not compared", hint: "A face could not be found in both photos.", tone: "neutral", level: 0 },
+};
 
 export function formatPercent(value: number | null | undefined, digits = 0): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
@@ -69,6 +70,14 @@ export function formatDate(iso: string | null | undefined): string {
   const date = new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);
   if (Number.isNaN(date.getTime())) return "—";
   return date.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+}
+
+/** Initials for an avatar: "ALEX SAMPLE" -> "AS", "ALEXSAMPLE" -> "AL", missing -> "?". */
+export function initials(name: string | null | undefined): string {
+  const words = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return "?";
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return (words[0][0] + words[words.length - 1][0]).toUpperCase();
 }
 
 /** "DUPLICATE_ID_DIFFERENT_FACE" -> "Duplicate id different face" */

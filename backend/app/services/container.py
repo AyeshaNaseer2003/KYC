@@ -16,7 +16,6 @@ from app.agents.document_agent import DocumentAgent
 from app.agents.face_match_agent import FaceMatchAgent
 from app.agents.fraud_agent import FraudAgent
 from app.agents.graph import AgentSet, build_verification_graph
-from app.agents.llm import Narrator, build_narrator
 from app.core.config import Settings
 from app.core.rate_limit import SlidingWindowRateLimiter
 from app.db.memory import InMemoryRepository
@@ -34,7 +33,6 @@ class Container:
     repository: VerificationRepository
     storage: LocalFileStorage
     components: VisionComponents
-    narrator: Narrator
     graph: Any
     verifications: VerificationService
     rate_limiter: SlidingWindowRateLimiter
@@ -54,11 +52,9 @@ def build_container(
     *,
     repository: VerificationRepository | None = None,
     components: VisionComponents | None = None,
-    narrator: Narrator | None = None,
 ) -> Container:
     repository = repository or build_repository(settings)
     components = components or build_components(settings)
-    narrator = narrator or build_narrator(settings)
     storage = LocalFileStorage(settings.storage_dir)
     policy = DecisionPolicy(verify_threshold=settings.verify_threshold, reject_threshold=settings.reject_threshold)
 
@@ -66,7 +62,7 @@ def build_container(
         document=DocumentAgent(components.card_detector, components.ocr, components.faces.detector, settings),
         face_match=FaceMatchAgent(components.faces),
         fraud=FraudAgent(repository, components.faces, settings),
-        decision=DecisionAgent(policy, narrator),
+        decision=DecisionAgent(policy),
     )
     graph = build_verification_graph(agents)
     verifications = VerificationService(repository, storage, graph, settings)
@@ -75,7 +71,6 @@ def build_container(
         repository=repository,
         storage=storage,
         components=components,
-        narrator=narrator,
         graph=graph,
         verifications=verifications,
         rate_limiter=SlidingWindowRateLimiter(settings.rate_limit_per_minute),

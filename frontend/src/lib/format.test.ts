@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { buildQuery } from "../api/client";
-import { formatCount, formatMs, formatPercent, humanizeCode, niceMax, STATUS_TONE } from "./format";
+import { formatCount, formatMs, formatPercent, humanizeCode, initials, MATCH_STRENGTH, niceMax, STATUS_TONE } from "./format";
 
 describe("format helpers", () => {
   it("formats percentages and missing values", () => {
@@ -26,6 +26,13 @@ describe("format helpers", () => {
     expect(humanizeCode("DUPLICATE_ID_DIFFERENT_FACE")).toBe("Duplicate id different face");
   });
 
+  it("builds avatar initials", () => {
+    expect(initials("Alex Sample")).toBe("AS");
+    expect(initials("ALEXSAMPLE")).toBe("AL");
+    expect(initials("  ")).toBe("?");
+    expect(initials(null)).toBe("?");
+  });
+
   it("rounds axis maxima to clean numbers", () => {
     expect(niceMax(0)).toBe(1);
     expect(niceMax(7)).toBe(10);
@@ -37,6 +44,13 @@ describe("format helpers", () => {
     expect(STATUS_TONE.verified).toBe("good");
     expect(STATUS_TONE.rejected).toBe("critical");
     expect(STATUS_TONE.manual_review).toBe("warning");
+  });
+
+  it("orders face-match strengths and never shows a no-match as good", () => {
+    const levels = (["not_compared", "no_match", "weak", "good", "strong"] as const).map((s) => MATCH_STRENGTH[s].level);
+    expect(levels).toEqual([0, 1, 2, 3, 4]);
+    expect(MATCH_STRENGTH.no_match.tone).toBe("critical");
+    expect(MATCH_STRENGTH.weak.tone).toBe("warning");
   });
 });
 

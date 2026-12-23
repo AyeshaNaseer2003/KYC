@@ -27,11 +27,11 @@ The goal is to decide automatically on the clear cases and route only the ambigu
 
 ## 3. Main flow
 
-1. The user photographs the front of their ID, or uploads a photo of it.
-2. The user takes a selfie with the front camera, or uploads one.
+1. The user photographs the front of their ID, or uploads or pastes a photo of it.
+2. The user takes a selfie with the front camera, or uploads or pastes one.
 3. The client submits the document image and the selfie.
 4. The agents analyse the submission and the server stores the result.
-5. The submitter gets the response: anonymous users receive a receipt; API-key clients receive the full result.
+5. The submitter gets the response: anonymous users receive a receipt with what was read from their ID, the document checks and a face-match strength; API-key clients receive the full result.
 6. Submissions in `manual_review` appear in the dashboard. A reviewer approves or rejects them, with notes.
 
 ## 4. Functional requirements
@@ -97,7 +97,7 @@ The system produces a confidence score and one of three outcomes: verified, reje
 - AC3: Confidence below `REJECT_THRESHOLD` means **rejected**, but only when every piece of evidence was collected. Otherwise the submission goes to **manual review**.
 - AC4: High flags, failed or unavailable checks, or confidence below `VERIFY_THRESHOLD` mean **manual review**.
 - AC5: Precedence is rejected > manual review > verified. All the reasons that applied are listed.
-- AC6: An optional LLM may write the summary but never changes the outcome.
+- AC6: Every decision carries a plain-language summary built from its reasons.
 
 ### FR-10 Reviewer authentication and manual review
 - AC1: Admin login returns a JWT. Expired or forged tokens are refused with `401`.
@@ -108,6 +108,7 @@ The system produces a confidence score and one of three outcomes: verified, reje
 - AC1: Every agent writes a trace entry with its start time, duration, status and a summary.
 - AC2: An agent crash is contained. Its trace entry has status `error` and the submission goes to manual review, never to rejection.
 - AC3: The detail view shows every check with its label, its result and the reason.
+- AC4: The end user sees the fields and text read from their ID, every document check, both faces, and a coarse face-match strength. They never see the similarity score, thresholds, the confidence or fraud signals, and these details are only in the response to the submission.
 
 ### FR-12 Dashboard and history
 - AC1: The statistics include the total, the count per status, the pending reviews, the automatic-decision rate, the average confidence, the average processing time, the counts per day and the top fraud flags.
@@ -125,10 +126,10 @@ The system produces a confidence score and one of three outcomes: verified, reje
 | NFR-01 Performance | A verification completes in under 5 s on a laptop CPU with the default models | Models are loaded once and cached; images are capped at 1920 px. Measured 1.0–2.6 s across 10 real submissions (see MODELS.md §6). |
 | NFR-02 Availability | A missing model or a crashed agent never blocks the service | Every engine has a fallback; agents are wrapped in error handling; `/health` reports each component. |
 | NFR-03 Security | Secrets are never left at their defaults in production; credentials are compared in constant time; abuse is limited | The startup guard refuses default secrets; `hmac.compare_digest` is used; per-IP and per-key rate limits; anonymous users only get a receipt. |
-| NFR-04 Privacy | Data minimisation and the right to erasure | 3 evidence images kept; embeddings never returned; IDs hashed for lookup; a `DELETE` endpoint; Claude receives only redacted data. |
+| NFR-04 Privacy | Data minimisation and the right to erasure | 3 evidence images kept; embeddings never returned; the user's own data is returned only in the submission response (`no-store`), never by the public receipt; IDs hashed for lookup; a `DELETE` endpoint. |
 | NFR-05 Explainability | Every decision can be explained to the user and to an auditor | A deterministic policy; reasons and traces; check labels. |
 | NFR-06 Portability | Runs without a GPU or MongoDB for a demo | CPU ONNX models; in-memory repository. |
-| NFR-07 Maintainability | Clean layering and tests | Agents, services, repositories and the API are separated; 90 tests; ruff; strict TypeScript; CI. |
+| NFR-07 Maintainability | Clean layering and tests | Agents, services, repositories and the API are separated; 102 tests; ruff; strict TypeScript; CI. |
 | NFR-08 Accessibility | The UI works with a keyboard and a screen reader, and in dark mode | Status shown with an icon, colour and text; a table view for charts; ARIA labels; a dark theme. |
 
 ## 6. Out of scope for the MVP

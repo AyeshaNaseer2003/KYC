@@ -1,8 +1,7 @@
 """Deterministic, auditable decision policy.
 
 The policy is a pure function so it can be unit-tested exhaustively and
-explained to auditors. The (optional) LLM never changes the outcome - it only
-writes the narrative summary for human reviewers.
+explained to auditors: the same evidence always gives the same outcome.
 
 Outcome precedence: ``rejected`` > ``manual_review`` > ``verified``.
 """
