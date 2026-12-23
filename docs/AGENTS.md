@@ -1,6 +1,17 @@
 # KYC Sentinel: agent workflow
 
-Every submission runs through a **LangGraph `StateGraph` of four specialised agents**. The selfie is optional: without one the document is still read and checked, and the face match is skipped. Three **optional checks** can then be run on request by a console user or an API-key client once the main verification has finished: the face match with a face image added later, liveness, and sanctions screening. Liveness and screening have their own agents; the face-match check reuses the face-match agent. Each agent owns one question, returns a typed result with explicit checks, and writes an entry to the audit trace. The final decision comes from a deterministic policy, so every outcome can be explained and reproduced.
+KYC Sentinel has **six specialised agents**, orchestrated with LangGraph:
+
+| Agent | Runs | Question it answers |
+|---|---|---|
+| Document agent | every submission | Is this a readable, valid ID, and what does it say? |
+| Face-match agent | every submission (skipped without a face image); again as the optional face-match check | Is the face image the person on the ID? |
+| Fraud agent | every submission, and after every optional check | Which risk signals does the evidence raise? |
+| Decision agent | every submission, and after every optional check | Verified, rejected or manual review, and why? |
+| Liveness agent | optional check, on request | Is a real person in front of the camera, and the same person? |
+| Screening agent | optional check, on request | Is the holder on a sanctions list? |
+
+Every submission runs through a **`StateGraph` of the first four agents**. The selfie is optional: without one the document is still read and checked, and the face match is skipped. Three **optional checks** can then be run on request by a console user or an API-key client once the main verification has finished: the face match with a face image added later, liveness, and sanctions screening. Liveness and screening are the other two agents; the face-match check reuses the face-match agent. Each agent owns one question, returns a typed result with explicit checks, and writes an entry to the audit trace. The final decision comes from a deterministic policy, so every outcome can be explained and reproduced.
 
 **Main verification** (`build_verification_graph`):
 

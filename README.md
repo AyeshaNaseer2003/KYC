@@ -62,7 +62,7 @@ flowchart LR
 - Step 3, face image: an upload, a pasted image or a camera capture, then **Run face match**, or **Skip face match** if the person does not want to give a photo. OCR works on its own: a case without a face image goes to manual review, and a face image can be added later.
 - Then the case page opens.
 
-**AI pipeline** (LangGraph; four agents run in sequence on every submission)
+**AI pipeline** (LangGraph; six agents: the four below run in sequence on every submission, and the liveness and screening agents run as optional checks)
 
 - **Document agent:**
   - Finds the card and corrects its perspective.
