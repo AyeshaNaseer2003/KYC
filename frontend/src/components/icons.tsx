@@ -120,7 +120,7 @@ export const ClipboardIcon = ({ size }: IconProps) => (
 
 export const LogoGlyph = ({ size = 18 }: IconProps) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-    <path d="M12 2.8 4.8 5.6v5.6c0 4.6 3 8.6 7.2 10 4.2-1.4 7.2-5.4 7.2-10V5.6L12 2.8Z" fill="currentColor" fillOpacity=".22" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+    <path d="M12 2.8 4.8 5.6v5.6c0 4.6 3 8.6 7.2 10 4.2-1.4 7.2-5.4 7.2-10V5.6L12 2.8Z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
     <path d="m8.8 12.1 2.3 2.3 4.3-4.6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );

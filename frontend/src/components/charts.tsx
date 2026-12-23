@@ -65,11 +65,12 @@ export function DailyOutcomesChart({ data }: { data: DailyCount[] }) {
   const plotW = W - pad.left - pad.right;
   const plotH = H - pad.top - pad.bottom;
   const totals = data.map((d) => OUTCOMES.reduce((sum, o) => sum + d[o.key], 0));
-  const yMax = niceMax(Math.max(1, ...totals));
+  // Counts are whole numbers, so the axis never shows a fractional tick such as 0.5.
+  const yMax = niceMax(Math.max(2, ...totals));
   const band = plotW / Math.max(1, data.length);
   const barW = Math.min(24, band * 0.6);
   const y = (v: number) => pad.top + plotH - (v / yMax) * plotH;
-  const ticks = [0, yMax / 2, yMax];
+  const ticks = Number.isInteger(yMax / 2) ? [0, yMax / 2, yMax] : [0, yMax];
   const labelEvery = Math.max(1, Math.ceil(data.length / Math.max(2, Math.floor(plotW / 64))));
 
   return (

@@ -1,7 +1,10 @@
-import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { type FormEvent, useEffect, useState } from "react";
+import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
+import { api } from "./api/client";
+import type { HealthResponse } from "./api/types";
 import { RequireAuth, useAuth } from "./auth/AuthContext";
-import { ExternalIcon, GridIcon, InboxIcon, ListIcon, LogOutIcon } from "./components/icons";
+import { ExternalIcon, GridIcon, InboxIcon, ListIcon, LogOutIcon, SearchIcon } from "./components/icons";
 import { Logo } from "./components/ui";
 import { initials } from "./lib/format";
 import DashboardPage from "./pages/admin/DashboardPage";
@@ -10,18 +13,45 @@ import VerificationDetailPage from "./pages/admin/VerificationDetailPage";
 import VerificationsPage from "./pages/admin/VerificationsPage";
 import VerifyPage from "./pages/VerifyPage";
 
-/** Reviewer console: sidebar navigation + content. */
+/** Reviewer console: sidebar navigation, top bar (search + system status) and content. */
 function AdminShell() {
   const { username, logout } = useAuth();
+  const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const inList = pathname.startsWith("/admin/verifications");
   const reviewQueue = inList && new URLSearchParams(search).get("status") === "manual_review";
   const link = (active: boolean) => `nav-link${active ? " active" : ""}`;
+  const [query, setQuery] = useState("");
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [pending, setPending] = useState<number | null>(null);
+
+  useEffect(() => {
+    api.health().then(setHealth).catch(() => setHealth(null));
+  }, []);
+
+  // The queue count refreshes on every navigation, so it drops as reviewers work through it.
+  useEffect(() => {
+    api
+      .getStats(7)
+      .then((s) => setPending(s.pending_review))
+      .catch(() => setPending(null));
+  }, [pathname, search]);
+
+  const onSearch = (event: FormEvent) => {
+    event.preventDefault();
+    const q = query.trim();
+    navigate(q ? `/admin/verifications?q=${encodeURIComponent(q)}` : "/admin/verifications");
+  };
+
+  const allUp = health?.status === "ok" && Object.values(health.components).every((c) => c.available);
+  const statusText = !health ? "Checking status…" : allUp ? "All systems operational" : "Running with fallbacks";
 
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <Logo to="/admin" />
+        <div className="sidebar-brand">
+          <Logo to="/admin" />
+        </div>
         <nav className="nav-group" aria-label="Console">
           <span className="nav-label">Overview</span>
           <NavLink to="/admin" end className={({ isActive }) => link(isActive)}>
@@ -29,6 +59,11 @@ function AdminShell() {
           </NavLink>
           <Link to="/admin/verifications?status=manual_review" className={link(reviewQueue)}>
             <InboxIcon size={18} /> Review queue
+            {!!pending && (
+              <span className="nav-count" aria-label={`${pending} awaiting review`}>
+                {pending}
+              </span>
+            )}
           </Link>
           <Link to="/admin/verifications" className={link(inList && !reviewQueue)}>
             <ListIcon size={18} /> All verifications
@@ -54,6 +89,32 @@ function AdminShell() {
         </div>
       </aside>
       <div className="app-main">
+        <header className="app-topbar">
+          <form className="topbar-search input-icon" role="search" onSubmit={onSearch}>
+            <SearchIcon size={16} />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search by name, ID number or reference"
+              aria-label="Search verifications"
+            />
+          </form>
+          <div className="topbar-right">
+            <span className="system-status" title={health ? `Database: ${health.database}` : undefined}>
+              <span className={`status-dot${health ? (allUp ? " ok" : " degraded") : ""}`} aria-hidden="true" />
+              {statusText}
+            </span>
+            {health && (
+              <>
+                <span className="topbar-divider" aria-hidden="true" />
+                <span>
+                  v{health.version} · {health.environment}
+                </span>
+              </>
+            )}
+          </div>
+        </header>
         <main className="app-content">
           <Outlet />
         </main>

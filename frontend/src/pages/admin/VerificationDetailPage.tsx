@@ -193,7 +193,7 @@ export default function VerificationDetailPage() {
 
         <aside className="case-side">
           {decision && (
-            <Card title="AI decision">
+            <Card title="Decision">
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem" }}>
                 <div className="confidence">
                   <span className="stat-value">{formatPercent(decision.confidence)}</span>
