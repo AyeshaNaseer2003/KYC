@@ -6,9 +6,11 @@ import type {
   ListQuery,
   MeResponse,
   StatsResponse,
+  SubmissionAccepted,
   TokenResponse,
   VerificationDetail,
   VerificationPage,
+  VerificationProgress,
   VerificationReceipt,
 } from "./types";
 
@@ -40,10 +42,19 @@ export function setUnauthorizedHandler(handler: () => void) {
   onUnauthorized = handler;
 }
 
-type RequestOptions = { method?: string; body?: BodyInit | object; auth?: boolean; signal?: AbortSignal };
+type RequestOptions = {
+  method?: string;
+  body?: BodyInit | object;
+  auth?: boolean;
+  signal?: AbortSignal;
+  headers?: Record<string, string>;
+};
 
-async function request<T>(path: string, { method = "GET", body, auth = false, signal }: RequestOptions = {}): Promise<T> {
-  const headers: Record<string, string> = {};
+async function request<T>(
+  path: string,
+  { method = "GET", body, auth = false, signal, headers: extraHeaders = {} }: RequestOptions = {},
+): Promise<T> {
+  const headers: Record<string, string> = { ...extraHeaders };
   let payload: BodyInit | undefined;
   if (body instanceof FormData) {
     payload = body; // the browser sets the multipart boundary itself
@@ -109,6 +120,16 @@ export const api = {
     if (externalReference) form.append("external_reference", externalReference);
     return request<VerificationReceipt>("/verifications", { method: "POST", body: form });
   },
+  /** Non-blocking submission: returns at once; follow it with getProgress. */
+  startVerification: ({ document, selfie, externalReference }: SubmitVerificationInput) => {
+    const form = new FormData();
+    form.append("document", document, "document.jpg");
+    form.append("selfie", selfie, "selfie.jpg");
+    if (externalReference) form.append("external_reference", externalReference);
+    return request<SubmissionAccepted>("/verifications?wait=false", { method: "POST", body: form });
+  },
+  getProgress: (id: string, token: string, signal?: AbortSignal) =>
+    request<VerificationProgress>(`/verifications/${id}/progress`, { headers: { "X-Progress-Token": token }, signal }),
   getReceipt: (id: string) => request<VerificationReceipt>(`/verifications/${id}/receipt`),
 
   // ---- admin

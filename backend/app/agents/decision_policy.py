@@ -15,6 +15,7 @@ from app.schemas.verification import (
     DocumentResult,
     FaceMatchResult,
     FraudResult,
+    ScreeningResult,
     Severity,
     VerificationStatus,
 )
@@ -46,6 +47,7 @@ def decide(
     face: FaceMatchResult,
     fraud: FraudResult,
     policy: DecisionPolicy = DecisionPolicy(),
+    screening: ScreeningResult | None = None,
 ) -> PolicyOutcome:
     scores = ComponentScores(
         document=round(document.score, 4),
@@ -96,6 +98,9 @@ def decide(
     for flag in fraud.flags:
         if flag.severity == Severity.HIGH:
             review.append(f"High-risk signal: {flag.message}")
+    # A compliance check that was configured but could not run must not pass silently.
+    if screening is not None and screening.status == "error":
+        review.append("Watchlist screening could not be completed")
     if policy.reject_threshold <= confidence < policy.verify_threshold:
         review.append(f"Overall confidence {confidence:.0%} is below the auto-approval threshold")
 

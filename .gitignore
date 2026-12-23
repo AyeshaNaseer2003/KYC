@@ -21,6 +21,9 @@ dist/
 # Runtime data: evidence images contain personal data - never commit them
 backend/storage/
 
+# Sanctions watchlists are downloaded by backend/scripts/download_watchlists.py
+backend/data/
+
 # Model weights are downloaded by backend/scripts/download_models.py
 backend/models/*.onnx
 backend/models/*.pt

@@ -51,7 +51,7 @@ class DecisionAgent(AsyncAgent):
         document = state.get("document") or DocumentResult()
         face = state.get("face_match") or FaceMatchResult()
         fraud = state.get("fraud") or FraudResult()
-        outcome = decide(document, face, fraud, self.policy)
+        outcome = decide(document, face, fraud, self.policy, screening=state.get("screening"))
 
         decision = DecisionResult(
             status=outcome.status,

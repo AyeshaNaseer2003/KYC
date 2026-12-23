@@ -85,6 +85,40 @@ export interface FaceMatchResult {
   detail: string;
 }
 
+export interface LivenessResult {
+  available: boolean;
+  model: string;
+  passed: boolean | null;
+  /** Probability that the selfie shows a live face. */
+  score: number | null;
+  threshold: number | null;
+  detail: string;
+}
+
+export type WatchlistCategory = "sanctions" | "pep" | "watchlist";
+
+export interface WatchlistMatch {
+  list_name: string;
+  category: WatchlistCategory;
+  entry_id: string;
+  listed_name: string;
+  matched_name: string;
+  score: number;
+  birth_dates: string[];
+  birth_date_match: boolean | null;
+  programs: string[];
+  url: string | null;
+}
+
+export interface ScreeningResult {
+  status: "clear" | "potential_match" | "not_screened" | "error";
+  provider: string;
+  lists: string[];
+  screened_name: string | null;
+  matches: WatchlistMatch[];
+  detail: string;
+}
+
 export interface FraudFlag {
   code: string;
   severity: Severity;
@@ -146,6 +180,8 @@ export interface VerificationDetail {
   client: ClientInfo;
   document: DocumentResult | null;
   face_match: FaceMatchResult | null;
+  liveness?: LivenessResult | null;
+  screening?: ScreeningResult | null;
   fraud: FraudResult | null;
   decision: DecisionResult | null;
   trace: AgentTrace[];
@@ -244,4 +280,32 @@ export interface HealthResponse {
   environment: string;
   database: string;
   components: Record<string, ComponentHealth>;
+}
+
+/** Live progress of one agent, as shown to the submitter. */
+export interface ProgressStep {
+  key: string;
+  label: string;
+  state: "pending" | "running" | "done";
+  /** Liveness, screening and fraud steps only ever report "completed". */
+  outcome: "passed" | "failed" | "review" | "completed" | null;
+  note: string;
+}
+
+export interface VerificationProgress {
+  id: string;
+  status: VerificationStatus;
+  percent: number;
+  steps: ProgressStep[];
+  /** Present once processing has finished. */
+  result: VerificationReceipt | null;
+}
+
+/** 202 response to POST /verifications?wait=false. */
+export interface SubmissionAccepted {
+  id: string;
+  status: VerificationStatus;
+  created_at: string;
+  progress_token: string;
+  progress_url: string;
 }

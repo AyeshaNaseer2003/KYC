@@ -32,12 +32,19 @@ def flag_codes(record) -> set[str]:
     return {f["code"] for f in record["fraud"]["flags"]}
 
 
-async def test_genuine_user_is_verified_by_all_four_agents(container):
+async def test_genuine_user_is_verified_by_all_six_agents(container):
     record = await submit(container)
     assert record["status"] == VerificationStatus.VERIFIED, record["decision"]["reasons"]
     assert record["decision"]["confidence"] >= 0.8
     agents = [t["agent"] for t in record["trace"]]
-    assert agents == ["document_agent", "face_match_agent", "fraud_agent", "decision_agent"]
+    assert agents == [
+        "document_agent",
+        "face_match_agent",
+        "liveness_agent",
+        "screening_agent",
+        "fraud_agent",
+        "decision_agent",
+    ]
     assert all(t["status"] == "ok" for t in record["trace"])
     assert record["document"]["fields"]["id_number"] == "35202-1234567-1"
     assert record["face_match"]["matched"] is True

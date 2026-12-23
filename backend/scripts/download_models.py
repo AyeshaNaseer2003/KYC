@@ -2,12 +2,13 @@
 
 Usage (from the backend directory)::
 
-    python scripts/download_models.py            # YuNet + SFace (small, permissive licences)
+    python scripts/download_models.py            # YuNet + SFace + liveness (small, permissive licences)
     python scripts/download_models.py --arcface  # also ArcFace R50 from InsightFace buffalo_l
 
 Licences - read docs/MODELS.md before any commercial deployment:
   * YuNet (face detection)        - MIT           (OpenCV Zoo)
   * SFace (face recognition)      - Apache-2.0    (OpenCV Zoo)
+  * MiniFASNetV2-SE (liveness)    - Apache-2.0    (facenox/face-antispoof-onnx)
   * ArcFace w600k_r50 (buffalo_l) - InsightFace pretrained models are released
                                     for NON-COMMERCIAL research use only.
 """
@@ -29,6 +30,12 @@ FILES = {
     "face_detection_yunet_2023mar.onnx": f"{OPENCV_ZOO}/face_detection_yunet/face_detection_yunet_2023mar.onnx",
     "face_recognition_sface_2021dec.onnx": f"{OPENCV_ZOO}/face_recognition_sface/face_recognition_sface_2021dec.onnx",
 }
+# Passive anti-spoofing model, pinned to a commit and checked against its SHA-256.
+LIVENESS_COMMIT = "2f8dd93dd0fd9d120f08e83d9020719f67ffdb68"
+FILES["face_antispoof_minifasnet_v2se.onnx"] = (
+    f"https://raw.githubusercontent.com/facenox/face-antispoof-onnx/{LIVENESS_COMMIT}/models/best_model_quantized.onnx"
+)
+SHA256 = {"face_antispoof_minifasnet_v2se.onnx": "fde20585635cae62ed1d41796f76b6f8bc4b92cd91ec1cf0f1bc6485d2d587a9"}
 BUFFALO_L = "https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip"
 ARCFACE_MEMBER = "w600k_r50.onnx"
 
@@ -52,6 +59,9 @@ def fetch(url: str) -> bytes:
 def save(name: str, data: bytes) -> None:
     if len(data) < 10_000 or data[:4] == b"vers":  # a Git-LFS pointer instead of the real file
         raise RuntimeError(f"{name}: download looks invalid ({len(data)} bytes)")
+    expected = SHA256.get(name)
+    if expected and hashlib.sha256(data).hexdigest() != expected:
+        raise RuntimeError(f"{name}: SHA-256 does not match the pinned model - refusing to save it")
     path = MODELS_DIR / name
     path.write_bytes(data)
     print(f"  saved {path} ({len(data) / 1e6:.1f} MB, sha256 {hashlib.sha256(data).hexdigest()[:16]}...)")

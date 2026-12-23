@@ -8,7 +8,8 @@ Looks beyond the current request:
 * resubmission of an ID that was already rejected,
 * submission velocity from one IP address,
 
-and turns the upstream agents' failed checks into typed fraud flags. The risk
+and turns the upstream agents' findings into typed fraud flags: failed
+document checks, a face mismatch, a failed liveness check and watchlist hits. The risk
 score is ``1 - prod(1 - w_severity)`` over all flags.
 """
 
@@ -30,6 +31,8 @@ from app.schemas.verification import (
     FaceMatchResult,
     FraudFlag,
     FraudResult,
+    LivenessResult,
+    ScreeningResult,
     Severity,
 )
 from app.vision.face import FaceToolkit, cosine_similarity
@@ -53,6 +56,43 @@ CHECK_FLAGS: dict[tuple[str, str], tuple[str, Severity, str]] = {
     ("document", "mrz_consistency"): ("MRZ_TEXT_MISMATCH", Severity.HIGH, "Printed data does not match the MRZ"),
     ("document", "color_document"): ("PHOTOCOPY_SUSPECTED", Severity.LOW, "Document looks like a grayscale copy"),
 }
+
+
+# Watchlist category -> (flag code, wording used in the flag message)
+SCREENING_FLAGS = {
+    "sanctions": ("SANCTIONS_MATCH", "a sanctions list"),
+    "pep": ("PEP_MATCH", "a politically exposed persons list"),
+    "watchlist": ("WATCHLIST_MATCH", "a watchlist"),
+}
+
+
+def liveness_flags(liveness: LivenessResult | None) -> list[FraudFlag]:
+    if liveness is None or liveness.passed is not False:
+        return []
+    return [
+        FraudFlag(
+            code="LIVENESS_FAILED",
+            severity=Severity.HIGH,
+            message="Selfie may be a photo of a printed picture or a screen",
+        )
+    ]
+
+
+def screening_flags(screening: ScreeningResult | None) -> list[FraudFlag]:
+    if screening is None or not screening.matches:
+        return []
+    flags = []
+    for category, (code, wording) in SCREENING_FLAGS.items():
+        hits = [m for m in screening.matches if m.category == category]
+        if hits:
+            names = "; ".join(f"{m.listed_name} ({m.list_name})" for m in hits[:3])
+            more = f" and {len(hits) - 3} more" if len(hits) > 3 else ""
+            flags.append(
+                FraudFlag(
+                    code=code, severity=Severity.HIGH, message=f"Name resembles an entry on {wording}: {names}{more}"
+                )
+            )
+    return flags
 
 
 def aggregate_risk(flags: list[FraudFlag]) -> tuple[float, str]:
@@ -102,6 +142,9 @@ class FraudAgent(AsyncAgent):
                     message=f"Selfie does not match the ID portrait (similarity {face.similarity:.2f})",
                 )
             )
+
+        flags += liveness_flags(state.get("liveness"))
+        flags += screening_flags(state.get("screening"))
 
         # ---- 2. cross-submission checks -------------------------------
         id_hash = hash_id_number(self.settings, document.fields.id_number)

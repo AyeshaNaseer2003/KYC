@@ -26,6 +26,7 @@ def settings(tmp_path) -> Settings:
         database_backend="memory",
         storage_dir=tmp_path / "storage",
         models_dir=tmp_path / "models",
+        watchlist_dir=tmp_path / "watchlists",
         rate_limit_per_minute=1000,
         api_keys="acme-bank:test-key-123",
         velocity_max_per_hour=50,

@@ -32,6 +32,8 @@ const COMPONENT_LABEL: Record<string, string> = {
   ocr: "OCR",
   face_detector: "Face detector",
   face_recognition: "Face recognition",
+  liveness: "Liveness (anti-spoofing)",
+  watchlist_screening: "Watchlist screening",
 };
 
 function StatTile({ label, value, hint, attention = false }: { label: string; value: string; hint?: string; attention?: boolean }) {

@@ -64,6 +64,23 @@ class Settings(BaseSettings):
     sface_model: str = "face_recognition_sface_2021dec.onnx"
     warmup_models: bool = False
 
+    # --- Liveness (passive anti-spoofing on the selfie) ----------------------
+    liveness_engine: Literal["auto", "minifas", "none"] = "auto"
+    liveness_model: str = "face_antispoof_minifasnet_v2se.onnx"
+    # Minimum probability that the selfie shows a live face; below it the case goes to review.
+    liveness_threshold: float = Field(0.5, ge=0, le=1)
+
+    # --- Watchlist screening (sanctions / PEP) ------------------------------
+    # auto = the local watchlist when scripts/download_watchlists.py has built it, else off.
+    # opensanctions = the hosted OpenSanctions API (sends name and date of birth to it; licence required).
+    screening_provider: Literal["auto", "local", "opensanctions", "none"] = "auto"
+    watchlist_dir: Path = BACKEND_DIR / "data" / "watchlists"
+    screening_match_threshold: float = Field(0.90, ge=0.5, le=1)
+    opensanctions_api_key: str = ""
+    opensanctions_api_url: str = "https://api.opensanctions.org"
+    opensanctions_dataset: str = "default"
+    screening_timeout_seconds: float = Field(8.0, gt=0, le=60)
+
     # --- Decision policy ---------------------------------------------------
     verify_threshold: float = Field(0.80, ge=0, le=1)
     reject_threshold: float = Field(0.45, ge=0, le=1)

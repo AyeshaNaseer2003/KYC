@@ -4,11 +4,18 @@
 // the user what was read from their ID, the document checks and a face-match
 // strength (never the raw similarity score; see SubmissionDetails in the API).
 
-import { type DragEvent, type ReactNode, useEffect, useState } from "react";
+import { type DragEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api } from "../api/client";
-import type { CheckSummary, DocumentFields, SubmissionDetails, VerificationReceipt } from "../api/types";
+import type {
+  CheckSummary,
+  DocumentFields,
+  ProgressStep,
+  SubmissionDetails,
+  VerificationProgress,
+  VerificationReceipt,
+} from "../api/types";
 import { FlowShell } from "../components/FlowShell";
 import {
   CameraIcon,
@@ -49,9 +56,15 @@ export default function VerifyPage() {
   const [documentBlob, setDocumentBlob] = useState<Blob | null>(null);
   const [selfieBlob, setSelfieBlob] = useState<Blob | null>(null);
   const [receipt, setReceipt] = useState<VerificationReceipt | null>(null);
+  const [progress, setProgress] = useState<VerificationProgress | null>(null);
   const [error, setError] = useState<unknown>(null);
+  // Stops the progress polling when the page is left or the flow restarts.
+  const polling = useRef<AbortController | null>(null);
+  useEffect(() => () => polling.current?.abort(), []);
 
   const restart = () => {
+    polling.current?.abort();
+    setProgress(null);
     setStep("consent");
     setDocumentBlob(null);
     setSelfieBlob(null);
@@ -61,12 +74,31 @@ export default function VerifyPage() {
 
   const submit = async () => {
     if (!documentBlob || !selfieBlob) return;
+    polling.current?.abort();
+    const controller = new AbortController();
+    polling.current = controller;
     setStep("submitting");
+    setProgress(null);
     setError(null);
     try {
-      setReceipt(await api.submitVerification({ document: documentBlob, selfie: selfieBlob }));
-      setStep("result");
+      // The server answers at once and runs the agents in the background; each finished
+      // step appears below as soon as it is done.
+      const accepted = await api.startVerification({ document: documentBlob, selfie: selfieBlob });
+      const deadline = Date.now() + POLL_TIMEOUT_MS;
+      for (;;) {
+        const current = await api.getProgress(accepted.id, accepted.progress_token, controller.signal);
+        setProgress(current);
+        if (current.result) {
+          await sleep(RESULT_PAUSE_MS, controller.signal); // let the last step land before the result replaces it
+          setReceipt(current.result);
+          setStep("result");
+          return;
+        }
+        if (Date.now() > deadline) throw new Error("This is taking longer than usual. Please try again in a moment.");
+        await sleep(POLL_INTERVAL_MS, controller.signal);
+      }
     } catch (err) {
+      if (controller.signal.aborted) return;
       setError(err);
       setStep("selfie");
     }
@@ -126,7 +158,7 @@ export default function VerifyPage() {
           onNext={submit}
         />
       )}
-      {step === "submitting" && <SubmittingStep />}
+      {step === "submitting" && <SubmittingStep progress={progress} />}
       {step === "result" && receipt && <ResultStep receipt={receipt} onRestart={restart} />}
     </FlowShell>
   );
@@ -218,7 +250,11 @@ function ConsentStep({ onNext }: { onNext: () => void }) {
       <ul className="info-list">
         <li>
           <SparkIcon size={18} />
-          <span>AI models read your document, check that it is valid and compare your face with the ID photo.</span>
+          <span>
+            AI models read your document, check that it is valid, confirm your selfie is a live photo and compare
+            your face with the ID photo. As required by law, your name is also checked against official sanctions
+            lists.
+          </span>
         </li>
         <li>
           <LockIcon size={18} />
@@ -461,39 +497,94 @@ function PhotoStep({
 }
 
 // ---------------------------------------------------------------------------
-const PIPELINE = [
-  "Finding and straightening your ID card",
-  "Reading the text on your ID",
-  "Validating the document",
-  "Comparing your selfie with the ID photo",
-  "Checking for fraud signals and deciding",
-];
+const POLL_INTERVAL_MS = 350;
+const POLL_TIMEOUT_MS = 120_000;
+const RESULT_PAUSE_MS = 700;
 
-/** Indeterminate progress: the stages advance on a timer and the last one waits for the server. */
-function SubmittingStep() {
-  const [active, setActive] = useState(0);
-  useEffect(() => {
-    const timer = window.setInterval(() => setActive((i) => Math.min(i + 1, PIPELINE.length - 1)), 900);
-    return () => window.clearInterval(timer);
-  }, []);
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(resolve, ms);
+    signal.addEventListener("abort", () => {
+      window.clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    });
+  });
+}
+
+// Shown until the first progress response arrives (upload in flight).
+const PLACEHOLDER_STEPS: ProgressStep[] = [
+  "Reading and validating your ID",
+  "Comparing your selfie with the ID photo",
+  "Confirming the selfie is a live photo",
+  "Running compliance checks",
+  "Checking for fraud signals",
+  "Making the decision",
+].map((label, i) => ({ key: String(i), label, state: "pending", outcome: null, note: "" }));
+
+const OUTCOME_ICON: Record<NonNullable<ProgressStep["outcome"]>, ReactNode> = {
+  passed: <CheckIcon size={12} />,
+  completed: <CheckIcon size={12} />,
+  review: <span aria-hidden="true">!</span>,
+  failed: <CrossIcon size={12} />,
+};
+
+const OUTCOME_TEXT: Record<NonNullable<ProgressStep["outcome"]>, string> = {
+  passed: "Passed",
+  completed: "Done",
+  review: "Needs review",
+  failed: "Failed",
+};
+
+/** Live progress: finished steps show their result, the running one an animated bar. */
+function SubmittingStep({ progress }: { progress: VerificationProgress | null }) {
+  const steps = progress?.steps ?? PLACEHOLDER_STEPS;
+  const uploading = progress === null;
+  const percent = progress?.percent ?? 0;
   return (
     <div className="processing" aria-live="polite" aria-busy="true">
       <div className="processing-head">
         <span className="spinner spinner-large" aria-hidden="true" />
         <div>
           <h1>Checking your identity</h1>
-          <p className="muted">This usually takes a few seconds. Please keep this page open.</p>
+          <p className="muted">
+            {uploading ? "Uploading your photos…" : "Results appear below as each check finishes."}
+          </p>
         </div>
       </div>
+      <div
+        className="progress-track"
+        role="progressbar"
+        aria-label="Verification progress"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+      >
+        <div className={`progress-fill${uploading ? " indeterminate" : ""}`} style={{ width: uploading ? undefined : `${Math.max(percent, 4)}%` }} />
+      </div>
       <ol className="pipeline">
-        {PIPELINE.map((label, i) => (
-          <li key={label} className={i < active ? "done" : i === active ? "current" : ""}>
-            <span className="pipeline-dot" aria-hidden="true">
-              {i < active ? <CheckIcon size={12} /> : null}
-            </span>
-            {label}
-          </li>
-        ))}
+        {steps.map((s) => {
+          const outcome = s.state === "done" ? (s.outcome ?? "completed") : null;
+          return (
+            <li key={s.key} className={`${s.state === "running" ? "current" : s.state}${outcome ? ` outcome-${outcome}` : ""}`}>
+              <span className="pipeline-dot" aria-hidden="true">
+                {outcome ? OUTCOME_ICON[outcome] : null}
+              </span>
+              <div className="pipeline-body">
+                <div className="pipeline-label">
+                  <span>{s.label}</span>
+                  {outcome && <span className="pipeline-outcome">{OUTCOME_TEXT[outcome]}</span>}
+                  {s.state === "running" && <span className="pipeline-outcome">In progress</span>}
+                </div>
+                {outcome && s.note && <div className="pipeline-note">{s.note}</div>}
+                {s.state === "running" && (
+                  <div className="step-bar" aria-hidden="true">
+                    <span />
+                  </div>
+                )}
+              </div>
+            </li>
+          );
+        })}
       </ol>
     </div>
   );

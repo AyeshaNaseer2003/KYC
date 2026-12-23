@@ -20,6 +20,8 @@ from app.schemas.verification import (
     DocumentResult,
     FaceMatchResult,
     FraudResult,
+    LivenessResult,
+    ScreeningResult,
 )
 from app.vision.face import DetectedFace
 
@@ -41,8 +43,15 @@ class VerificationState(TypedDict, total=False):
     face_match: FaceMatchResult
     document_face_crop: np.ndarray | None
     selfie_crop: np.ndarray | None
+    selfie_face: DetectedFace | None
     document_embedding: np.ndarray | None
     selfie_embedding: np.ndarray | None
+
+    # ---- liveness agent ----
+    liveness: LivenessResult
+
+    # ---- screening agent ----
+    screening: ScreeningResult
 
     # ---- fraud agent ----
     fraud: FraudResult

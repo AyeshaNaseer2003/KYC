@@ -6,6 +6,7 @@ Resolution order when a setting is ``auto``:
 * OCR:           PaddleOCR -> RapidOCR -> none
 * face:          YuNet detector (else Haar cascade);
                  ArcFace weights -> ArcFace, else SFace weights -> SFace, else none
+* liveness:      MiniFASNet anti-spoofing weights present -> MiniFASNet, else none
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from app.vision.face import (
     SFaceEmbedder,
     YuNetFaceDetector,
 )
+from app.vision.liveness import LivenessDetector, MiniFasLivenessDetector
 from app.vision.ocr import NullOcrEngine, OcrEngine, PaddleOcrEngine, RapidOcrEngine
 
 logger = logging.getLogger(__name__)
@@ -35,6 +37,7 @@ class VisionComponents:
     card_detector: CardDetector
     ocr: OcrEngine
     faces: FaceToolkit
+    liveness: LivenessDetector | None = None
 
     def health(self) -> dict[str, ComponentHealth]:
         embedder = self.faces.embedder
@@ -46,6 +49,11 @@ class VisionComponents:
                 name=embedder.name if embedder else "none",
                 available=bool(embedder and embedder.available),
                 detail="" if embedder else "Run scripts/download_models.py to enable face matching",
+            ),
+            "liveness": ComponentHealth(
+                name=self.liveness.name if self.liveness else "none",
+                available=bool(self.liveness and self.liveness.available),
+                detail="" if self.liveness else "Run scripts/download_models.py to enable the liveness check",
             ),
         }
 
@@ -114,11 +122,22 @@ def build_face_toolkit(settings: Settings) -> FaceToolkit:
     return FaceToolkit(detector=detector, embedder=embedder)
 
 
+def build_liveness(settings: Settings) -> LivenessDetector | None:
+    if settings.liveness_engine == "none":
+        return None
+    detector = MiniFasLivenessDetector(settings.model_path(settings.liveness_model))
+    if detector.available:
+        return detector
+    logger.warning("No liveness model found in %s - selfies are not checked for spoofing", settings.models_dir)
+    return None
+
+
 def build_components(settings: Settings) -> VisionComponents:
     components = VisionComponents(
         card_detector=build_card_detector(settings),
         ocr=build_ocr(settings),
         faces=build_face_toolkit(settings),
+        liveness=build_liveness(settings),
     )
     for key, info in components.health().items():
         logger.info("component %-16s -> %-16s available=%s", key, info.name, info.available)

@@ -106,6 +106,54 @@ class FaceMatchResult(BaseModel):
 
 
 # --------------------------------------------------------------------------
+# Liveness agent
+# --------------------------------------------------------------------------
+class LivenessResult(BaseModel):
+    """Passive presentation-attack check on the selfie.
+
+    ``passed`` is ``None`` when the check was not evaluated (no model installed,
+    no usable face), which never counts against the user.
+    """
+
+    available: bool = False
+    model: str = "none"
+    passed: bool | None = None
+    score: float | None = None  # probability that the selfie shows a live face
+    threshold: float | None = None
+    detail: str = ""
+
+
+# --------------------------------------------------------------------------
+# Screening agent
+# --------------------------------------------------------------------------
+# "watchlist" covers other risk lists a provider may return (debarment, wanted persons).
+WatchlistCategory = Literal["sanctions", "pep", "watchlist"]
+ScreeningStatus = Literal["clear", "potential_match", "not_screened", "error"]
+
+
+class WatchlistMatch(BaseModel):
+    list_name: str
+    category: WatchlistCategory
+    entry_id: str
+    listed_name: str
+    matched_name: str
+    score: float  # name similarity, 0..1
+    birth_dates: list[str] = Field(default_factory=list)
+    birth_date_match: bool | None = None  # None = could not be compared
+    programs: list[str] = Field(default_factory=list)
+    url: str | None = None
+
+
+class ScreeningResult(BaseModel):
+    status: ScreeningStatus = "not_screened"
+    provider: str = "none"
+    lists: list[str] = Field(default_factory=list)
+    screened_name: str | None = None
+    matches: list[WatchlistMatch] = Field(default_factory=list)
+    detail: str = ""
+
+
+# --------------------------------------------------------------------------
 # Fraud agent
 # --------------------------------------------------------------------------
 class FraudFlag(BaseModel):
@@ -220,6 +268,44 @@ class VerificationReceipt(BaseModel):
     details: SubmissionDetails | None = None
 
 
+StepState = Literal["pending", "running", "done"]
+StepOutcomeLabel = Literal["passed", "failed", "review", "completed"]
+
+
+class ProgressStep(BaseModel):
+    """One agent's progress as shown to the submitter.
+
+    Liveness, screening and fraud steps only ever report ``completed``: their
+    outcome is never shown to the applicant (no tipping-off, no spoof tuning).
+    """
+
+    key: str
+    label: str
+    state: StepState = "pending"
+    outcome: StepOutcomeLabel | None = None
+    note: str = ""
+
+
+class VerificationProgress(BaseModel):
+    id: str
+    status: VerificationStatus
+    percent: int
+    steps: list[ProgressStep]
+    # Filled once processing has finished: the receipt with the submitter's details.
+    result: VerificationReceipt | None = None
+
+
+class SubmissionAccepted(BaseModel):
+    """Response to ``POST /verifications?wait=false``: processing continues in the background."""
+
+    id: str
+    status: VerificationStatus
+    created_at: datetime
+    # Secret for GET /verifications/{id}/progress; only the submitter receives it.
+    progress_token: str
+    progress_url: str
+
+
 class VerificationDetail(BaseModel):
     """Full verification record, returned to admins and API-key clients."""
 
@@ -231,6 +317,8 @@ class VerificationDetail(BaseModel):
     client: ClientInfo
     document: DocumentResult | None = None
     face_match: FaceMatchResult | None = None
+    liveness: LivenessResult | None = None
+    screening: ScreeningResult | None = None
     fraud: FraudResult | None = None
     decision: DecisionResult | None = None
     trace: list[AgentTrace] = Field(default_factory=list)

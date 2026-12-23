@@ -10,7 +10,7 @@ from app import __version__
 from app.api.deps import AdminDep, ContainerDep
 from app.core.errors import AuthError
 from app.core.security import create_access_token, verify_admin_credentials
-from app.schemas.common import HealthResponse, LoginRequest, MeResponse, StatsResponse, TokenResponse
+from app.schemas.common import ComponentHealth, HealthResponse, LoginRequest, MeResponse, StatsResponse, TokenResponse
 
 auth_router = APIRouter(prefix="/auth", tags=["auth"])
 stats_router = APIRouter(tags=["admin"])
@@ -39,6 +39,10 @@ async def stats(container: ContainerDep, _: AdminDep, days: Annotated[int, Query
 async def health(container: ContainerDep) -> HealthResponse:
     db_ok = await container.repository.ping()
     components = container.components.health()
+    screening = container.screening
+    components["watchlist_screening"] = (
+        screening.health() if screening else ComponentHealth(name="none", available=False, detail="Screening is off")
+    )
     return HealthResponse(
         status="ok" if db_ok else "degraded",
         version=__version__,

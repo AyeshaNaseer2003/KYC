@@ -46,7 +46,7 @@ class FaceMatchAgent(Agent):
         selfie = state.get("selfie_image")
         selfie_face = toolkit.largest_face(selfie) if selfie is not None else None
 
-        update: dict[str, Any] = {}
+        update: dict[str, Any] = {"selfie_face": selfie_face}
         doc_emb = selfie_emb = None
         if card is not None and doc_face is not None:
             doc_emb = embedder.embed(card, doc_face)

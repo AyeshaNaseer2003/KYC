@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { api } from "../../api/client";
-import type { DocumentFields, VerificationDetail } from "../../api/types";
+import type { DocumentFields, LivenessResult, ScreeningResult, VerificationDetail } from "../../api/types";
 import { ChevronRightIcon } from "../../components/icons";
 import {
   AuthImage,
@@ -173,6 +173,9 @@ export default function VerificationDetailPage() {
             </Card>
           )}
 
+          <LivenessCard liveness={record.liveness ?? null} />
+          <ScreeningCard screening={record.screening ?? null} />
+
           <Card title="Agent trace" actions={<span className="subtle">LangGraph, in execution order</span>}>
             <ol className="trace">
               {record.trace.map((t, i) => (
@@ -257,6 +260,112 @@ export default function VerificationDetailPage() {
         </aside>
       </div>
     </>
+  );
+}
+
+function LivenessCard({ liveness }: { liveness: LivenessResult | null }) {
+  if (!liveness) return null; // records created before the liveness agent existed
+  const [tone, label] =
+    liveness.passed === true
+      ? (["good", "Live capture"] as const)
+      : liveness.passed === false
+        ? (["critical", "Possible spoof"] as const)
+        : (["neutral", "Not evaluated"] as const);
+  return (
+    <Card
+      title="Liveness"
+      actions={<span className="subtle">{liveness.available ? `Passive check · ${liveness.model}` : "Model not installed"}</span>}
+    >
+      <p className="face-summary" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>
+        <Badge tone={tone}>{label}</Badge>
+        <span>
+          {liveness.score !== null
+            ? `Live probability ${formatPercent(liveness.score)} · threshold ${formatPercent(liveness.threshold ?? 0)}`
+            : liveness.detail}
+        </span>
+      </p>
+      {liveness.passed === false && (
+        <p className="small muted" style={{ marginTop: "0.6rem" }}>
+          The selfie looks like a photo of a printed picture or a screen. Compare it with the ID portrait and ask
+          for a new selfie if in doubt; dim or blurred selfies can also score low.
+        </p>
+      )}
+    </Card>
+  );
+}
+
+const SCREENING_BADGE: Record<ScreeningResult["status"], [tone: "good" | "critical" | "warning" | "neutral", label: string]> = {
+  clear: ["good", "No match"],
+  potential_match: ["critical", "Potential match"],
+  not_screened: ["neutral", "Not screened"],
+  error: ["warning", "Screening failed"],
+};
+
+const CATEGORY_LABEL = { sanctions: "Sanctions", pep: "PEP", watchlist: "Watchlist" } as const;
+
+function ScreeningCard({ screening }: { screening: ScreeningResult | null }) {
+  if (!screening) return null; // records created before the screening agent existed
+  const [tone, label] = SCREENING_BADGE[screening.status];
+  return (
+    <Card
+      title="Watchlist screening"
+      actions={<span className="subtle">{screening.lists.length ? screening.lists.join(" · ") : screening.provider}</span>}
+    >
+      <p className="face-summary" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>
+        <Badge tone={tone}>{label}</Badge>
+        <span>
+          {screening.screened_name ? <>Screened <strong>{screening.screened_name}</strong> · </> : null}
+          {screening.detail}
+        </span>
+      </p>
+      {screening.matches.length > 0 && (
+        <table className="table compact" style={{ marginTop: "0.75rem" }}>
+          <thead>
+            <tr>
+              <th scope="col">Listed name</th>
+              <th scope="col">List</th>
+              <th scope="col">Date of birth</th>
+              <th scope="col" className="num">
+                Name match
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {screening.matches.map((m) => (
+              <tr key={m.entry_id}>
+                <td>
+                  {m.url ? (
+                    <a href={m.url} target="_blank" rel="noreferrer noopener">
+                      {m.listed_name}
+                    </a>
+                  ) : (
+                    m.listed_name
+                  )}
+                  {m.programs.length > 0 && <div className="subtle small">{m.programs.join(", ")}</div>}
+                </td>
+                <td>
+                  <Badge tone={m.category === "pep" ? "warning" : "critical"}>{CATEGORY_LABEL[m.category]}</Badge>{" "}
+                  <span className="small">{m.list_name}</span>
+                </td>
+                <td className="small">
+                  {m.birth_dates.join("; ") || "Not listed"}
+                  <div className="subtle">
+                    {m.birth_date_match === true ? "Matches the document" : m.birth_date_match === null ? "Not compared" : ""}
+                  </div>
+                </td>
+                <td className="num">{formatPercent(m.score)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {screening.status === "potential_match" && (
+        <p className="small muted" style={{ marginTop: "0.6rem" }}>
+          A similar name is a lead, not a finding. Confirm with the date of birth, nationality and the list entry
+          before you approve or reject. Do not tell the applicant about the screening.
+        </p>
+      )}
+    </Card>
   );
 }
 

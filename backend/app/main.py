@@ -58,7 +58,7 @@ def create_app(settings: Settings | None = None, container: Container | None = N
         allow_origins=settings.cors_origin_list,
         allow_credentials=False,
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-API-Key"],
+        allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Progress-Token"],
     )
     register_error_handlers(app)
 

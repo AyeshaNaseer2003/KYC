@@ -4,15 +4,17 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, Path, Query, Request, Response, UploadFile, status
+from fastapi import APIRouter, File, Form, Header, Path, Query, Request, Response, UploadFile, status
 
 from app.api.deps import UUID_PATTERN, AdminDep, ContainerDep, SubmitterDep, TrustedDep, client_ip
 from app.core.errors import InvalidUploadError
 from app.schemas.verification import (
     ClientInfo,
     ReviewRequest,
+    SubmissionAccepted,
     VerificationDetail,
     VerificationPage,
+    VerificationProgress,
     VerificationReceipt,
     VerificationStatus,
 )
@@ -50,7 +52,12 @@ async def _read_upload(upload: UploadFile, field: str) -> bytes:
                     }
                 }
             },
-        }
+        },
+        202: {
+            "description": "With `wait=false`: the submission is stored and processed in the background. "
+            "Poll `progress_url` with the `X-Progress-Token` header to watch each step finish.",
+            "model": SubmissionAccepted,
+        },
     },
 )
 async def create_verification(
@@ -61,7 +68,10 @@ async def create_verification(
     document: Annotated[UploadFile, File(description="Photo of the ID card / passport (front)")],
     selfie: Annotated[UploadFile, File(description="A clear, front-facing photo of the person")],
     external_reference: Annotated[str | None, Form(max_length=100, description="Your customer reference")] = None,
-) -> VerificationReceipt | VerificationDetail:
+    wait: Annotated[
+        bool, Query(description="false = return 202 at once and process in the background (see /progress)")
+    ] = True,
+) -> VerificationReceipt | VerificationDetail | SubmissionAccepted:
     submission = Submission(
         document=await _read_upload(document, "document"),
         selfie=await _read_upload(selfie, "selfie"),
@@ -72,9 +82,19 @@ async def create_verification(
             external_reference=external_reference,
         ),
     )
-    record = await container.verifications.submit(submission)
-    # The response carries personal data from the document; keep it out of caches.
+    # The response carries personal data (or a secret token); keep it out of caches.
     response.headers["Cache-Control"] = "no-store"
+    if not wait:
+        record, token = await container.verifications.start(submission)
+        response.status_code = status.HTTP_202_ACCEPTED
+        return SubmissionAccepted(
+            id=record["_id"],
+            status=record["status"],
+            created_at=record["created_at"],
+            progress_token=token,
+            progress_url=f"{container.settings.api_prefix}/verifications/{record['_id']}/progress",
+        )
+    record = await container.verifications.submit(submission)
     if principal.is_trusted:
         return to_detail(record, container.settings.api_prefix)
     receipt = to_receipt(record)
@@ -109,6 +129,22 @@ async def get_verification(verification_id: VerificationId, container: Container
 )
 async def get_receipt(verification_id: VerificationId, container: ContainerDep):
     return to_receipt(await container.verifications.get(verification_id))
+
+
+@router.get(
+    "/{verification_id}/progress",
+    response_model=VerificationProgress,
+    summary="Live progress of a submission (submitter only)",
+    responses={404: {"description": "Unknown id or wrong progress token"}},
+)
+async def get_progress(
+    verification_id: VerificationId,
+    container: ContainerDep,
+    response: Response,
+    x_progress_token: Annotated[str, Header(description="The progress_token returned by the 202 response")] = "",
+) -> VerificationProgress:
+    response.headers["Cache-Control"] = "no-store"
+    return await container.verifications.progress(verification_id, x_progress_token)
 
 
 @router.get(

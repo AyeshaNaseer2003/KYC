@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
+import hmac
 import logging
+import secrets
 import time
 import uuid
 from dataclasses import dataclass
@@ -23,6 +26,7 @@ from app.schemas.verification import (
     ClientInfo,
     FaceMatchResult,
     FaceMatchStrength,
+    ProgressStep,
     ReviewInfo,
     ReviewRequest,
     StepOutcome,
@@ -30,6 +34,7 @@ from app.schemas.verification import (
     VerificationDetail,
     VerificationListItem,
     VerificationPage,
+    VerificationProgress,
     VerificationReceipt,
     VerificationStatus,
 )
@@ -66,6 +71,7 @@ class VerificationService:
         self.storage = storage
         self.graph = graph
         self.settings = settings
+        self._tasks: set[asyncio.Task] = set()
 
     # ------------------------------------------------------------------
     # Submission
@@ -78,12 +84,14 @@ class VerificationService:
                     f"'{name}' exceeds the {self.settings.max_upload_mb:g} MB limit", details={"field": name}
                 )
 
-    async def submit(self, submission: Submission) -> dict[str, Any]:
+    async def _prepare(self, submission: Submission) -> tuple[str, dict[str, Any], str]:
+        """Validate and decode the upload, store a ``processing`` record, return (id, state, token)."""
         self._validate(submission)
         document_image, selfie_image = await asyncio.to_thread(self._decode_all, submission)
 
         vid = str(uuid.uuid4())
         now = datetime.now(UTC)
+        token = secrets.token_urlsafe(24)
         await self.repository.insert(
             {
                 "_id": vid,
@@ -94,10 +102,10 @@ class VerificationService:
                 "search_text": "",
                 "trace": [],
                 "images": {},
+                "progress": [],
+                "progress_token_hash": hash_token(token),
             }
         )
-
-        t0 = time.perf_counter()
         state = {
             "verification_id": vid,
             "now": now,
@@ -106,8 +114,40 @@ class VerificationService:
             "selfie_image": selfie_image,
             "trace": [],
         }
+        return vid, state, token
+
+    async def submit(self, submission: Submission) -> dict[str, Any]:
+        """Run the whole pipeline and return the finished record (the blocking API)."""
+        vid, state, _ = await self._prepare(submission)
+        await self._run(vid, state)
+        return await self._require(vid)
+
+    async def start(self, submission: Submission) -> tuple[dict[str, Any], str]:
+        """Store the submission and run the pipeline in the background.
+
+        Returns the ``processing`` record at once with the progress token; the
+        submitter polls :meth:`progress` to watch each agent finish.
+        """
+        vid, state, token = await self._prepare(submission)
+        task = asyncio.create_task(self._run(vid, state), name=f"verification-{vid}")
+        self._tasks.add(task)  # keep a reference until it finishes
+        task.add_done_callback(self._tasks.discard)
+        return await self._require(vid), token
+
+    async def _run(self, vid: str, state: dict[str, Any]) -> None:
+        t0 = time.perf_counter()
+        progress: list[dict[str, Any]] = []
+        final: dict[str, Any] = state
         try:
-            final = await self.graph.ainvoke(state)
+            async for mode, chunk in self.graph.astream(state, stream_mode=["updates", "values"]):
+                if mode == "values":
+                    final = chunk
+                    continue
+                for agent, update in chunk.items():
+                    progress.append(progress_entry(agent, update or {}))
+                    await self.repository.update(vid, {"progress": list(progress), "updated_at": datetime.now(UTC)})
+            if "decision" not in final:
+                raise RuntimeError("the workflow ended without a decision")
         except Exception as exc:
             logger.exception("Verification %s failed", vid)
             await self.repository.update(
@@ -119,11 +159,10 @@ class VerificationService:
                     "processing_ms": round((time.perf_counter() - t0) * 1000, 1),
                 },
             )
-            return await self._require(vid)
+            return
 
         images = await asyncio.to_thread(self._store_images, vid, final)
         await self.repository.update(vid, self._result_fields(final, images, t0))
-        return await self._require(vid)
 
     @staticmethod
     def _decode_all(submission: Submission) -> tuple[np.ndarray, np.ndarray]:
@@ -157,6 +196,8 @@ class VerificationService:
             "processing_ms": round((time.perf_counter() - t0) * 1000, 1),
             "document": document.model_dump(mode="json") if document else None,
             "face_match": final["face_match"].model_dump(mode="json") if final.get("face_match") else None,
+            "liveness": final["liveness"].model_dump(mode="json") if final.get("liveness") else None,
+            "screening": final["screening"].model_dump(mode="json") if final.get("screening") else None,
             "fraud": final["fraud"].model_dump(mode="json") if final.get("fraud") else None,
             "decision": decision.model_dump(mode="json"),
             "trace": [t.model_dump(mode="json") for t in final.get("trace", [])],
@@ -177,6 +218,18 @@ class VerificationService:
 
     async def get(self, vid: str) -> dict[str, Any]:
         return await self._require(vid)
+
+    async def progress(self, vid: str, token: str) -> VerificationProgress:
+        """The submitter's live view; an unknown id and a wrong token look the same."""
+        record = await self.repository.get(vid)
+        expected = (record or {}).get("progress_token_hash")
+        if not record or not expected or not token or not hmac.compare_digest(expected, hash_token(token)):
+            raise NotFoundError(f"Verification {vid} not found")
+        view = to_progress(record)
+        if record["status"] != VerificationStatus.PROCESSING.value:
+            view.result = to_receipt(record)
+            view.result.details = await self.submission_details(record)
+        return view
 
     async def list(self, *, status: str | None, query: str | None, page: int, page_size: int) -> VerificationPage:
         records, total = await self.repository.list(status=status, query=query, page=page, page_size=page_size)
@@ -240,14 +293,86 @@ class VerificationService:
 # ----------------------------------------------------------------------
 # Mapping helpers (pure functions)
 # ----------------------------------------------------------------------
+# Stored on the record but never part of any API response.
+PRIVATE_KEYS = ("_id", "images", "face_embedding", "search_text", "id_number_hash", "progress", "progress_token_hash")
+
+
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+# Agents in execution order, with the wording the submitter sees.
+PROGRESS_STEPS = [
+    ("document_agent", "Reading and validating your ID"),
+    ("face_match_agent", "Comparing your selfie with the ID photo"),
+    ("liveness_agent", "Confirming the selfie is a live photo"),
+    ("screening_agent", "Running compliance checks"),
+    ("fraud_agent", "Checking for fraud signals"),
+    ("decision_agent", "Making the decision"),
+]
+# Document checks whose failure the submitter is told about (the receipt shows them too).
+HARD_FAIL_CHECKS = {"document_not_expired": "The document has expired", "age_eligible": "Age requirement not met"}
+FACE_NOTES = {
+    "strong": ("passed", "Strong match"),
+    "good": ("passed", "Good match"),
+    "weak": ("review", "Weak match - a reviewer will compare them"),
+    "no_match": ("failed", "The faces do not match"),
+    "not_compared": ("review", "The faces could not be compared"),
+}
+
+
+def progress_entry(agent: str, update: dict[str, Any]) -> dict[str, Any]:
+    """A submitter-safe summary of one finished agent.
+
+    Only the document and face steps report an outcome, at the same level of
+    detail as the final receipt. Liveness, screening and fraud report
+    ``completed`` and nothing else.
+    """
+    outcome, note = "completed", ""
+    if agent == "document_agent" and update.get("document") is not None:
+        document = update["document"]
+        hard_fail = [
+            HARD_FAIL_CHECKS[c.code] for c in document.checks if c.code in HARD_FAIL_CHECKS and c.passed is False
+        ]
+        if document.passed:
+            outcome, note = "passed", f"{sum(c.passed is True for c in document.checks)} checks passed"
+        elif hard_fail:
+            outcome, note = "failed", hard_fail[0]
+        else:
+            outcome, note = "review", "Some details need a closer look"
+    elif agent == "face_match_agent" and update.get("face_match") is not None:
+        outcome, note = FACE_NOTES[face_match_strength(update["face_match"])]
+    elif agent == "decision_agent" and update.get("decision") is not None:
+        status = update["decision"].status
+        outcome = {"verified": "passed", "rejected": "failed"}.get(status.value, "review")
+        note = RECEIPT_MESSAGES[status]
+    return {"agent": agent, "outcome": outcome, "note": note}
+
+
+def to_progress(record: dict[str, Any]) -> VerificationProgress:
+    finished = {entry["agent"]: entry for entry in record.get("progress") or []}
+    processing = record["status"] == VerificationStatus.PROCESSING.value
+    steps, running_assigned = [], False
+    for key, label in PROGRESS_STEPS:
+        step = ProgressStep(key=key, label=label)
+        if key in finished:
+            step.state = "done"
+            step.outcome = finished[key]["outcome"]
+            step.note = finished[key]["note"]
+        elif processing and not running_assigned:
+            step.state, running_assigned = "running", True
+        steps.append(step)
+    done = sum(s.state == "done" for s in steps)
+    percent = 100 if not processing else round(100 * done / len(steps))
+    return VerificationProgress(id=record["_id"], status=record["status"], percent=percent, steps=steps)
+
+
 def image_urls(record: dict[str, Any], api_prefix: str) -> dict[str, str]:
     return {kind: f"{api_prefix}/verifications/{record['_id']}/images/{kind}" for kind in record.get("images", {})}
 
 
 def to_detail(record: dict[str, Any], api_prefix: str) -> VerificationDetail:
-    data = {
-        k: v for k, v in record.items() if k not in ("_id", "images", "face_embedding", "search_text", "id_number_hash")
-    }
+    data = {k: v for k, v in record.items() if k not in PRIVATE_KEYS}
     return VerificationDetail(id=record["_id"], images=image_urls(record, api_prefix), **data)
 
 
