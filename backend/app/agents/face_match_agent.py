@@ -2,6 +2,11 @@
 
 The largest face in the selfie is used. Both faces are aligned to the ArcFace
 template, embedded, and compared with cosine similarity.
+
+The selfie is optional. Without one the ID portrait is still embedded (for the
+duplicate checks and a later liveness or face-match check) and the comparison
+is marked as skipped, not failed. When run as an optional check on a stored
+case there is no card image in the state: the stored portrait embedding is used.
 """
 
 from __future__ import annotations
@@ -35,9 +40,12 @@ class FaceMatchAgent(Agent):
 
     def run(self, state: VerificationState) -> dict[str, Any]:
         toolkit = self.toolkit
+        selfie_provided = state.get("selfie_image") is not None
         if toolkit is None or toolkit.embedder is None or not toolkit.detector.available:
             return {
-                "face_match": FaceMatchResult(available=False, detail="No face recognition model installed"),
+                "face_match": FaceMatchResult(
+                    available=False, selfie_provided=selfie_provided, detail="No face recognition model installed"
+                ),
                 "_summary": "skipped: no face model",
             }
         embedder = toolkit.embedder
@@ -51,6 +59,8 @@ class FaceMatchAgent(Agent):
         if card is not None and doc_face is not None:
             doc_emb = embedder.embed(card, doc_face)
             update["document_face_crop"] = crop(card, *doc_face.bbox, margin=0.25)
+        elif card is None and state.get("document_embedding") is not None:
+            doc_emb = state["document_embedding"]  # optional check on a stored case
         if selfie is not None and selfie_face is not None:
             selfie_emb = embedder.embed(selfie, selfie_face)
             update["selfie_crop"] = crop(selfie, *selfie_face.bbox, margin=0.25)
@@ -62,8 +72,14 @@ class FaceMatchAgent(Agent):
             model=embedder.name,
             document_face_found=doc_emb is not None,
             selfie_face_found=selfie_emb is not None,
+            selfie_provided=selfie_provided,
             threshold=embedder.match_threshold,
         )
+        if not selfie_provided:
+            result.detail = "No face image provided: the face match was skipped"
+            update["face_match"] = result
+            update["_summary"] = result.detail
+            return update
         if doc_emb is None or selfie_emb is None:
             missing = "document portrait" if doc_emb is None else "selfie face"
             result.detail = f"Cannot compare: no {missing} detected"

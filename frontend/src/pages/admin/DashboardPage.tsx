@@ -144,7 +144,7 @@ export default function DashboardPage() {
               {!recent ? (
                 <Spinner />
               ) : recent.items.length === 0 ? (
-                <EmptyState title="No verifications yet">Submissions from the verification flow appear here.</EmptyState>
+                <EmptyState title="No verifications yet">Start one with New verification. Results appear here.</EmptyState>
               ) : (
                 <div className="table-wrap">
                   <table className="table">

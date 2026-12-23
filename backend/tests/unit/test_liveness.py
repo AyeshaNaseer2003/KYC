@@ -28,7 +28,7 @@ from app.vision.liveness import (
     preprocess,
     square_crop,
 )
-from tests.fakes import FakeLiveness, fake_toolkit, make_image
+from tests.fakes import FakeEmbedder, FakeFaceDetector, FakeLiveness, fake_toolkit, make_image
 
 
 def face(x=100.0, y=80.0, w=100.0, h=120.0) -> DetectedFace:
@@ -68,35 +68,66 @@ def test_probability_from_logits_is_a_stable_sigmoid():
 
 
 # ------------------------------------------------------------- agent ----
-def state(image) -> dict:
-    return {"verification_id": "v", "now": datetime.now(UTC), "selfie_image": image, "trace": []}
+GENUINE, OTHER = 7, 9
+
+
+def state(*frames, reference: int | None = GENUINE) -> dict:
+    """Liveness state: live camera frames plus the embedding verified for the case."""
+    embedding = None
+    if reference is not None:
+        image = make_image(reference)
+        embedding = FakeEmbedder().embed(image, FakeFaceDetector().detect(image)[0])
+    return {
+        "verification_id": "v",
+        "now": datetime.now(UTC),
+        "liveness_frames": list(frames),
+        "selfie_embedding": embedding,
+        "trace": [],
+    }
 
 
 def agent(detector=None) -> LivenessAgent:
     return LivenessAgent(detector, fake_toolkit(), threshold=0.5)
 
 
-def test_live_selfie_passes():
-    result = agent(FakeLiveness())(state(make_image(7)))["liveness"]
+def test_live_frames_of_the_same_person_pass():
+    result = agent(FakeLiveness())(state(make_image(GENUINE), make_image(GENUINE, seed=2)))["liveness"]
     assert result.available and result.passed is True and result.score == pytest.approx(0.97)
+    assert result.frames_evaluated == 2 and result.same_person is True
 
 
-def test_recaptured_selfie_fails():
-    result = agent(FakeLiveness())(state(make_image(7, spoof=True)))["liveness"]
+def test_recaptured_frames_fail():
+    result = agent(FakeLiveness())(state(make_image(GENUINE, spoof=True)))["liveness"]
     assert result.passed is False and "screen" in result.detail
 
 
+def test_the_median_decides_so_one_bad_frame_does_not():
+    frames = (make_image(GENUINE), make_image(GENUINE, spoof=True), make_image(GENUINE, seed=3))
+    assert agent(FakeLiveness())(state(*frames))["liveness"].passed is True
+
+
+def test_a_different_person_in_front_of_the_camera_is_caught():
+    result = agent(FakeLiveness())(state(make_image(OTHER)))["liveness"]
+    assert result.passed is True and result.same_person is False
+    assert "DIFFERENT person" in result.detail
+
+
+def test_identity_is_unknown_without_a_verified_face():
+    result = agent(FakeLiveness())(state(make_image(GENUINE), reference=None))["liveness"]
+    assert result.passed is True and result.same_person is None and result.face_similarity is None
+
+
 def test_without_a_model_the_check_is_skipped():
-    update = agent(None)(state(make_image(7)))
+    update = agent(None)(state(make_image(GENUINE)))
     assert update["liveness"].available is False and update["liveness"].passed is None
     assert update["trace"][0].status == "ok"
 
 
 def test_no_face_or_a_tiny_face_is_not_evaluated():
     assert agent(FakeLiveness())(state(make_image(0)))["liveness"].passed is None
-    tiny = make_image(7, size=(100, 120))  # the fake face is ~36 x 45 px
+    tiny = make_image(GENUINE, size=(100, 120))  # the fake face is ~36 x 45 px
     result = agent(FakeLiveness())(state(tiny))["liveness"]
-    assert result.passed is None and "smaller than" in result.detail
+    assert result.passed is None and result.frames_evaluated == 0 and "smaller than" in result.detail
 
 
 def test_a_crash_is_contained():
@@ -104,7 +135,7 @@ def test_a_crash_is_contained():
         def live_probability(self, image, face):
             raise RuntimeError("model exploded")
 
-    update = agent(Broken())(state(make_image(7)))
+    update = agent(Broken())(state(make_image(GENUINE)))
     assert update["liveness"].passed is None and update["trace"][0].status == "error"
 
 
@@ -113,12 +144,20 @@ def test_failed_liveness_is_a_high_flag_that_sends_to_review_not_rejection():
     flags = liveness_flags(LivenessResult(available=True, passed=False, score=0.1))
     assert [(f.code, f.severity.value) for f in flags] == [("LIVENESS_FAILED", "high")]
     assert liveness_flags(LivenessResult(available=True, passed=None)) == []
+    assert liveness_flags(None) == []
 
     risk, level = aggregate_risk(flags)
     document = DocumentResult(available=True, passed=True, score=1.0)
     face_match = FaceMatchResult(available=True, similarity=0.8, matched=True, score=1.0)
     outcome = decide(document, face_match, FraudResult(flags=flags, risk_score=risk, risk_level=level))
     assert outcome.status == VerificationStatus.MANUAL_REVIEW
+
+
+def test_identity_flags():
+    different = liveness_flags(LivenessResult(available=True, passed=True, same_person=False, face_similarity=0.05))
+    assert [(f.code, f.severity.value) for f in different] == [("LIVENESS_DIFFERENT_PERSON", "critical")]
+    weak = liveness_flags(LivenessResult(available=True, passed=True, same_person=None, face_similarity=0.3))
+    assert [(f.code, f.severity.value) for f in weak] == [("LIVENESS_IDENTITY_UNCONFIRMED", "high")]
 
 
 def test_liveness_engine_setting(tmp_path):

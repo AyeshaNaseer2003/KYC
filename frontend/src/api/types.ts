@@ -78,6 +78,8 @@ export interface FaceMatchResult {
   model: string;
   document_face_found: boolean;
   selfie_face_found: boolean;
+  /** False when the case was submitted without a face image (OCR only). */
+  selfie_provided: boolean;
   similarity: number | null;
   threshold: number | null;
   matched: boolean | null;
@@ -89,9 +91,14 @@ export interface LivenessResult {
   available: boolean;
   model: string;
   passed: boolean | null;
-  /** Probability that the selfie shows a live face. */
+  /** Median probability, over the captured frames, that a live face was in front of the camera. */
   score: number | null;
   threshold: number | null;
+  frames_evaluated: number;
+  /** Whether the live face is the person in the verified selfie (null: not confirmed either way). */
+  same_person: boolean | null;
+  face_similarity: number | null;
+  checked_at: string | null;
   detail: string;
 }
 
@@ -116,6 +123,7 @@ export interface ScreeningResult {
   lists: string[];
   screened_name: string | null;
   matches: WatchlistMatch[];
+  checked_at: string | null;
   detail: string;
 }
 
@@ -191,7 +199,7 @@ export interface VerificationDetail {
 }
 
 /** Coarse face-match result shown to end users instead of the similarity score. */
-export type FaceMatchStrength = "strong" | "good" | "weak" | "no_match" | "not_compared";
+export type FaceMatchStrength = "strong" | "good" | "weak" | "no_match" | "not_compared" | "not_provided";
 
 export interface CheckSummary {
   code: string;
@@ -288,7 +296,7 @@ export interface ProgressStep {
   label: string;
   state: "pending" | "running" | "done";
   /** Liveness, screening and fraud steps only ever report "completed". */
-  outcome: "passed" | "failed" | "review" | "completed" | null;
+  outcome: "passed" | "failed" | "review" | "completed" | "skipped" | null;
   note: string;
 }
 

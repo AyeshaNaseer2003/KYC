@@ -2,24 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import time
 
-from fastapi.testclient import TestClient
-
-from app.main import create_app
-from app.services.components import VisionComponents
-from app.services.container import build_container
 from app.services.verification_service import PROGRESS_STEPS, progress_entry, to_progress
 from tests.fakes import (
-    FakeCardDetector,
-    FakeLiveness,
-    fake_toolkit,
-    id_card_lines,
     make_image,
     png,
-    watchlist_entry,
-    write_watchlist,
 )
 
 API = "/api/v1"
@@ -90,27 +78,6 @@ def test_blocking_submission_is_unchanged(client):
     assert "progress_token" not in response.text
 
 
-def test_liveness_and_screening_steps_never_reveal_their_outcome(settings, ocr, repository):
-    write_watchlist(settings.watchlist_dir, [watchlist_entry("KHAN, Imran Listed", birth_dates=["14 Aug 1994"])])
-    ocr.lines = id_card_lines(name="IMRAN LISTED KHAN")
-    components = VisionComponents(FakeCardDetector(), ocr, fake_toolkit(), liveness=FakeLiveness())
-    container = build_container(settings, repository=repository, components=components)
-    with TestClient(create_app(container=container)) as client:
-        accepted = start(client, spoof=True).json()
-        snapshots = poll(client, accepted)
-    final = snapshots[-1]
-    assert final["status"] == "manual_review"
-    steps = {s["key"]: s for s in final["steps"]}
-    for key in ("liveness_agent", "screening_agent", "fraud_agent"):
-        assert steps[key]["outcome"] == "completed" and steps[key]["note"] == ""
-    payload = json.dumps([{k: v for k, v in s.items() if k != "result"} for s in snapshots]).lower()
-    final_result = dict(final["result"])
-    final_result["details"] = {k: v for k, v in final_result["details"].items() if k != "images"}
-    payload += json.dumps(final_result).lower()
-    for hidden in ("liveness", "sanction", "watchlist", "spoof", "ofac", "a screen"):
-        assert hidden not in payload.replace("liveness_agent", ""), hidden
-
-
 def test_progress_view_marks_the_next_step_running():
     record = {
         "_id": "v",
@@ -118,8 +85,8 @@ def test_progress_view_marks_the_next_step_running():
         "progress": [{"agent": "document_agent", "outcome": "passed", "note": "12 checks passed"}],
     }
     view = to_progress(record)
-    assert [s.state for s in view.steps] == ["done", "running", "pending", "pending", "pending", "pending"]
-    assert view.percent == 17
+    assert [s.state for s in view.steps] == ["done", "running", "pending", "pending"]
+    assert view.percent == 25
 
 
 def test_failed_document_names_only_the_public_reason():

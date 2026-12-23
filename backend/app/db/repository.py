@@ -32,6 +32,10 @@ class VerificationRepository(Protocol):
 
     async def get(self, verification_id: str) -> dict[str, Any] | None: ...
 
+    async def get_face_embedding(self, verification_id: str, field: str = "face_embedding") -> list[float] | None:
+        """A stored embedding: ``face_embedding`` (the person) or ``portrait_embedding`` (the ID photo)."""
+        ...
+
     async def delete(self, verification_id: str) -> bool: ...
 
     async def list(

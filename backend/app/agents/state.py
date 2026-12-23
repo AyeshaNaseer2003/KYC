@@ -47,10 +47,11 @@ class VerificationState(TypedDict, total=False):
     document_embedding: np.ndarray | None
     selfie_embedding: np.ndarray | None
 
-    # ---- liveness agent ----
+    # ---- liveness agent (optional check) ----
+    liveness_frames: list[np.ndarray]
     liveness: LivenessResult
 
-    # ---- screening agent ----
+    # ---- screening agent (optional check) ----
     screening: ScreeningResult
 
     # ---- fraud agent ----

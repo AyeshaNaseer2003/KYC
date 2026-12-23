@@ -100,7 +100,8 @@ export function buildQuery(params: Record<string, string | number | undefined | 
 
 export interface SubmitVerificationInput {
   document: Blob;
-  selfie: Blob;
+  /** Optional: without it only the document is checked; a face match can be added later. */
+  selfie?: Blob | null;
   externalReference?: string;
 }
 
@@ -112,21 +113,14 @@ export const api = {
     request<TokenResponse>("/auth/login", { method: "POST", body: { username, password } }),
   me: () => request<MeResponse>("/auth/me", { auth: true }),
 
-  // ---- end-user flow
-  submitVerification: ({ document, selfie, externalReference }: SubmitVerificationInput) => {
-    const form = new FormData();
-    form.append("document", document, "document.jpg");
-    form.append("selfie", selfie, "selfie.jpg");
-    if (externalReference) form.append("external_reference", externalReference);
-    return request<VerificationReceipt>("/verifications", { method: "POST", body: form });
-  },
-  /** Non-blocking submission: returns at once; follow it with getProgress. */
+  // ---- new verification (console)
+  /** Non-blocking submission as the signed-in user: returns at once; follow it with getProgress. */
   startVerification: ({ document, selfie, externalReference }: SubmitVerificationInput) => {
     const form = new FormData();
     form.append("document", document, "document.jpg");
-    form.append("selfie", selfie, "selfie.jpg");
+    if (selfie) form.append("selfie", selfie, "selfie.jpg");
     if (externalReference) form.append("external_reference", externalReference);
-    return request<SubmissionAccepted>("/verifications?wait=false", { method: "POST", body: form });
+    return request<SubmissionAccepted>("/verifications?wait=false", { method: "POST", body: form, auth: true });
   },
   getProgress: (id: string, token: string, signal?: AbortSignal) =>
     request<VerificationProgress>(`/verifications/${id}/progress`, { headers: { "X-Progress-Token": token }, signal }),
@@ -136,6 +130,21 @@ export const api = {
   listVerifications: ({ status, q, page = 1, page_size = 20 }: ListQuery = {}, signal?: AbortSignal) =>
     request<VerificationPage>(`/verifications${buildQuery({ status, q, page, page_size })}`, { auth: true, signal }),
   getVerification: (id: string) => request<VerificationDetail>(`/verifications/${id}`, { auth: true }),
+  /** Adds a face image to a case and compares it with the photo on the ID. */
+  runFaceMatchCheck: (id: string, selfie: Blob) => {
+    const form = new FormData();
+    form.append("selfie", selfie, "selfie.jpg");
+    return request<VerificationDetail>(`/verifications/${id}/checks/face_match`, { method: "POST", body: form, auth: true });
+  },
+  /** Optional check: frames captured live from the camera, scored for spoofing and identity. */
+  runLivenessCheck: (id: string, frames: Blob[]) => {
+    const form = new FormData();
+    frames.forEach((frame, i) => form.append("frames", frame, `frame-${i}.jpg`));
+    return request<VerificationDetail>(`/verifications/${id}/checks/liveness`, { method: "POST", body: form, auth: true });
+  },
+  /** Optional check: the extracted name and date of birth against the sanctions lists. */
+  runScreeningCheck: (id: string) =>
+    request<VerificationDetail>(`/verifications/${id}/checks/screening`, { method: "POST", auth: true }),
   reviewVerification: (id: string, decision: "verified" | "rejected", notes: string) =>
     request<VerificationDetail>(`/verifications/${id}/review`, { method: "POST", body: { decision, notes }, auth: true }),
   deleteVerification: (id: string) => request<void>(`/verifications/${id}`, { method: "DELETE", auth: true }),

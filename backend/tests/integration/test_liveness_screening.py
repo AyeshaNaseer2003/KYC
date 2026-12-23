@@ -1,22 +1,20 @@
-"""Integration tests: the liveness and watchlist-screening agents inside the full pipeline (FR-15, FR-16).
+"""Integration tests: the optional liveness and sanctions checks (FR-15, FR-16).
 
-Both checks may only *raise* suspicion: a spoofed selfie or a watchlist hit sends
-the case to manual review, never to an automatic rejection, and neither result
-is ever shown to the person who submitted.
+Both run on request, after the main verification, through
+``POST /verifications/{id}/checks/liveness`` and ``.../checks/screening``.
+They never re-run OCR or the face match, and they may only *raise* suspicion:
+a spoof or a watchlist hit sends the case to manual review, never to an
+automatic rejection - except a confidently different person at the camera.
 """
 
 from __future__ import annotations
-
-import json
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
-from app.schemas.verification import ClientInfo, VerificationStatus
 from app.services.components import VisionComponents
 from app.services.container import build_container
-from app.services.verification_service import Submission
 from tests.fakes import (
     FakeCardDetector,
     FakeLiveness,
@@ -28,108 +26,159 @@ from tests.fakes import (
     write_watchlist,
 )
 
-GENUINE = 7
+API = "/api/v1"
+GENUINE, OTHER = 7, 9
 
-# A listed person whose name and date of birth match the document read by FakeOcr
-# only when the test sets the OCR name to it.
 LISTED = watchlist_entry("KHAN, Imran Listed", aliases=["I. L. KHAN"], birth_dates=["14 Aug 1994"], entry_id="ofac-42")
 # Same name as the customer but a different date of birth: must not match.
 NAMESAKE = watchlist_entry("KHAN, Ayesha", birth_dates=["1950"], entry_id="ofac-7")
 
 
 @pytest.fixture
-def screened_container(settings, ocr, repository):
+def checks_client(settings, ocr, repository):
     write_watchlist(settings.watchlist_dir, [LISTED, NAMESAKE])
-    components = VisionComponents(
-        card_detector=FakeCardDetector(), ocr=ocr, faces=fake_toolkit(), liveness=FakeLiveness()
-    )
-    return build_container(settings, repository=repository, components=components)
+    components = VisionComponents(FakeCardDetector(), ocr, fake_toolkit(), liveness=FakeLiveness())
+    container = build_container(settings, repository=repository, components=components)
+    with TestClient(create_app(container=container)) as client:
+        yield client
 
 
-async def submit(container, *, spoof=False):
-    return await container.verifications.submit(
-        Submission(
-            document=png(make_image(GENUINE)),
-            selfie=png(make_image(GENUINE, seed=1, spoof=spoof)),
-            client=ClientInfo(ip="203.0.113.10"),
-        )
-    )
+@pytest.fixture
+def headers(checks_client) -> dict[str, str]:
+    token = checks_client.post(f"{API}/auth/login", json={"username": "admin", "password": "admin123"})
+    return {"Authorization": f"Bearer {token.json()['access_token']}"}
+
+
+def submit(client, headers) -> dict:
+    files = [
+        ("document", ("id.png", png(make_image(GENUINE)), "image/png")),
+        ("selfie", ("selfie.png", png(make_image(GENUINE, seed=1)), "image/png")),
+    ]
+    response = client.post(f"{API}/verifications", files=files, headers=headers)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def liveness(client, headers, vid, *frames) -> dict:
+    files = [("frames", (f"frame{i}.png", png(frame), "image/png")) for i, frame in enumerate(frames)]
+    response = client.post(f"{API}/verifications/{vid}/checks/liveness", files=files, headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def screening(client, headers, vid) -> dict:
+    response = client.post(f"{API}/verifications/{vid}/checks/screening", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
 
 
 def flag_codes(record) -> set[str]:
     return {f["code"] for f in record["fraud"]["flags"]}
 
 
-@pytest.mark.anyio
-async def test_genuine_user_passes_liveness_and_screening(screened_container):
-    record = await submit(screened_container)
-    assert record["status"] == VerificationStatus.VERIFIED, record["decision"]["reasons"]
-    assert record["liveness"]["passed"] is True
-    assert record["screening"]["status"] == "clear"  # the namesake is excluded by date of birth
-    assert record["screening"]["lists"] == ["OFAC SDN (2026-12-01)"]
+def test_main_verification_does_not_run_the_optional_checks(checks_client, headers):
+    record = submit(checks_client, headers)
+    assert record["status"] == "verified"
+    assert record["liveness"] is None and record["screening"] is None
+    agents = [t["agent"] for t in record["trace"]]
+    assert agents == ["document_agent", "face_match_agent", "fraud_agent", "decision_agent"]
 
 
-@pytest.mark.anyio
-async def test_spoofed_selfie_goes_to_review_not_rejection(screened_container):
-    record = await submit(screened_container, spoof=True)
-    assert record["status"] == VerificationStatus.MANUAL_REVIEW
-    assert record["liveness"]["passed"] is False
-    assert "LIVENESS_FAILED" in flag_codes(record)
-    assert any("printed picture or a screen" in r for r in record["decision"]["reasons"])
+def test_passing_checks_keep_the_case_verified_and_leave_ocr_and_face_match_untouched(checks_client, headers):
+    before = submit(checks_client, headers)
+    liveness(checks_client, headers, before["id"], make_image(GENUINE, seed=2), make_image(GENUINE, seed=3))
+    after = screening(checks_client, headers, before["id"])
+    assert after["status"] == "verified"
+    assert after["liveness"]["passed"] is True and after["liveness"]["same_person"] is True
+    assert after["screening"]["status"] == "clear"  # the namesake is excluded by date of birth
+    assert after["screening"]["lists"] == ["OFAC SDN (2026-12-01)"]
+    assert after["document"] == before["document"] and after["face_match"] == before["face_match"]
+    agents = [t["agent"] for t in after["trace"]]
+    assert agents[:4] == ["document_agent", "face_match_agent", "fraud_agent", "decision_agent"]
+    assert "liveness_agent" in agents and "screening_agent" in agents
 
 
-@pytest.mark.anyio
-async def test_watchlist_hit_goes_to_review_with_the_entry(screened_container, ocr):
+def test_spoofed_capture_goes_to_review_not_rejection(checks_client, headers):
+    record = submit(checks_client, headers)
+    after = liveness(checks_client, headers, record["id"], make_image(GENUINE, spoof=True))
+    assert after["status"] == "manual_review"
+    assert after["liveness"]["passed"] is False
+    assert "LIVENESS_FAILED" in flag_codes(after)
+
+
+def test_a_different_person_at_the_camera_is_rejected(checks_client, headers):
+    record = submit(checks_client, headers)
+    after = liveness(checks_client, headers, record["id"], make_image(OTHER))
+    assert after["liveness"]["same_person"] is False
+    assert "LIVENESS_DIFFERENT_PERSON" in flag_codes(after)
+    assert after["status"] == "rejected"
+
+
+def test_watchlist_hit_goes_to_review_with_the_entry(checks_client, headers, ocr):
     ocr.lines = id_card_lines(name="IMRAN LISTED KHAN")
-    record = await submit(screened_container)
-    assert record["status"] == VerificationStatus.MANUAL_REVIEW
-    assert record["screening"]["status"] == "potential_match"
-    match = record["screening"]["matches"][0]
+    record = submit(checks_client, headers)
+    assert record["status"] == "verified"  # the main verification knows nothing of the lists
+    after = screening(checks_client, headers, record["id"])
+    assert after["status"] == "manual_review"
+    assert after["screening"]["status"] == "potential_match"
+    match = after["screening"]["matches"][0]
     assert match["entry_id"] == "ofac-42" and match["birth_date_match"] is True
-    assert "SANCTIONS_MATCH" in flag_codes(record)
+    assert "SANCTIONS_MATCH" in flag_codes(after)
 
 
-@pytest.mark.anyio
-async def test_screening_that_cannot_run_is_not_skipped_silently(settings, ocr, repository):
-    settings.screening_provider = "local"  # configured, but the watchlist file was never built
-    components = VisionComponents(card_detector=FakeCardDetector(), ocr=ocr, faces=fake_toolkit())
-    container = build_container(settings, repository=repository, components=components)
-    record = await submit(container)
-    assert record["status"] == VerificationStatus.MANUAL_REVIEW
-    assert record["screening"]["status"] == "error"
-    assert "Watchlist screening could not be completed" in record["decision"]["reasons"]
-
-
-@pytest.mark.anyio
-async def test_both_checks_are_optional(container):
-    """Default test container: no liveness model, no watchlist - behaviour is unchanged."""
-    record = await submit(container)
-    assert record["status"] == VerificationStatus.VERIFIED
-    assert record["liveness"]["available"] is False and record["liveness"]["passed"] is None
-    assert record["screening"]["status"] == "not_screened"
-
-
-def test_submitter_is_never_told_about_liveness_or_screening(screened_container, ocr):
-    """No tipping-off: the submission response and public receipt carry neither result."""
+def test_the_applicant_receipt_never_reveals_a_watchlist_hit(checks_client, headers, ocr):
+    """No tipping-off: the public receipt shows the status only, never the screening."""
     ocr.lines = id_card_lines(name="IMRAN LISTED KHAN")
-    app = create_app(container=screened_container)
-    with TestClient(app) as client:
-        files = [
-            ("document", ("id.png", png(make_image(GENUINE)), "image/png")),
-            ("selfie", ("selfie.png", png(make_image(GENUINE, seed=1, spoof=True)), "image/png")),
-        ]
-        response = client.post("/api/v1/verifications", files=files)
-        assert response.status_code == 201, response.text
-        payload = response.json()
-        payload["details"].pop("images")  # base64 data could contain any short word by chance
-        body = json.dumps(payload).lower()
-        for hidden in ("liveness", "screening", "sanction", "watchlist", "spoof", "ofac", "a screen"):
-            assert hidden not in body, hidden
-        receipt = client.get(f"/api/v1/verifications/{response.json()['id']}/receipt").text.lower()
-        assert "screening" not in receipt and "liveness" not in receipt
+    record = submit(checks_client, headers)
+    screening(checks_client, headers, record["id"])
+    receipt = checks_client.get(f"{API}/verifications/{record['id']}/receipt")
+    assert receipt.status_code == 200
+    text = receipt.text.lower()
+    assert receipt.json()["status"] == "manual_review"
+    for word in ("sanction", "watchlist", "ofac", "screening", "liveness"):
+        assert word not in text
 
 
-def test_health_lists_the_new_components(client):
-    components = client.get("/api/v1/health").json()["components"]
+def test_one_checks_flags_survive_running_the_other(checks_client, headers):
+    record = submit(checks_client, headers)
+    liveness(checks_client, headers, record["id"], make_image(GENUINE, spoof=True))
+    after = screening(checks_client, headers, record["id"])
+    assert "LIVENESS_FAILED" in flag_codes(after) and after["status"] == "manual_review"
+
+
+def test_checks_need_a_trusted_caller_and_a_finished_unreviewed_case(checks_client, headers):
+    record = submit(checks_client, headers)
+    url = f"{API}/verifications/{record['id']}/checks/screening"
+    assert checks_client.post(url).status_code == 401  # anonymous
+    assert checks_client.post(url, headers={"X-API-Key": "test-key-123"}).status_code == 200
+    checks_client.post(
+        f"{API}/verifications/{record['id']}/review", json={"decision": "verified", "notes": "ok"}, headers=headers
+    )
+    response = checks_client.post(url, headers=headers)
+    assert response.status_code == 409 and "reviewed" in response.json()["error"]["message"]
+
+
+def test_liveness_needs_frames(checks_client, headers):
+    record = submit(checks_client, headers)
+    response = checks_client.post(f"{API}/verifications/{record['id']}/checks/liveness", headers=headers)
+    assert response.status_code == 422
+
+
+def test_unavailable_checks_are_refused_clearly(client, admin_headers):
+    """Default test container: no liveness model and no watchlist."""
+    files = [
+        ("document", ("id.png", png(make_image(GENUINE)), "image/png")),
+        ("selfie", ("selfie.png", png(make_image(GENUINE, seed=1)), "image/png")),
+    ]
+    vid = client.post(f"{API}/verifications", files=files, headers=admin_headers).json()["id"]
+    response = client.post(f"{API}/verifications/{vid}/checks/screening", headers=admin_headers)
+    assert response.status_code == 409 and response.json()["error"]["code"] == "check_unavailable"
+    frames = [("frames", ("f.png", png(make_image(GENUINE)), "image/png"))]
+    response = client.post(f"{API}/verifications/{vid}/checks/liveness", files=frames, headers=admin_headers)
+    assert response.status_code == 409 and response.json()["error"]["code"] == "check_unavailable"
+
+
+def test_health_lists_the_optional_components(client):
+    components = client.get(f"{API}/health").json()["components"]
     assert components["liveness"]["available"] is False
     assert components["watchlist_screening"]["available"] is False

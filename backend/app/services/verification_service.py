@@ -10,6 +10,7 @@ import logging
 import secrets
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -24,11 +25,14 @@ from app.schemas.common import DailyCount, FlagCount, StatsResponse
 from app.schemas.verification import (
     CheckSummary,
     ClientInfo,
+    DocumentResult,
     FaceMatchResult,
     FaceMatchStrength,
+    LivenessResult,
     ProgressStep,
     ReviewInfo,
     ReviewRequest,
+    ScreeningResult,
     StepOutcome,
     SubmissionDetails,
     VerificationDetail,
@@ -53,9 +57,21 @@ RECEIPT_MESSAGES = {
 
 
 @dataclass
+class OptionalCheck:
+    """An on-demand check (liveness, screening) and its re-evaluation graph."""
+
+    graph: Any
+    available: Callable[[], bool]
+    unavailable_reason: str
+
+
+MAX_LIVENESS_FRAMES = 5
+
+
+@dataclass
 class Submission:
     document: bytes
-    selfie: bytes
+    selfie: bytes | None  # optional: without it only the document is verified (OCR only)
     client: ClientInfo
 
 
@@ -66,11 +82,13 @@ class VerificationService:
         storage: LocalFileStorage,
         graph: Any,
         settings: Settings,
+        checks: dict[str, OptionalCheck] | None = None,
     ):
         self.repository = repository
         self.storage = storage
         self.graph = graph
         self.settings = settings
+        self.checks = checks or {}
         self._tasks: set[asyncio.Task] = set()
 
     # ------------------------------------------------------------------
@@ -79,7 +97,7 @@ class VerificationService:
     def _validate(self, submission: Submission) -> None:
         limit = self.settings.max_upload_bytes
         for name, blob in (("document", submission.document), ("selfie", submission.selfie)):
-            if len(blob) > limit:
+            if blob is not None and len(blob) > limit:
                 raise InvalidUploadError(
                     f"'{name}' exceeds the {self.settings.max_upload_mb:g} MB limit", details={"field": name}
                 )
@@ -165,9 +183,9 @@ class VerificationService:
         await self.repository.update(vid, self._result_fields(final, images, t0))
 
     @staticmethod
-    def _decode_all(submission: Submission) -> tuple[np.ndarray, np.ndarray]:
+    def _decode_all(submission: Submission) -> tuple[np.ndarray, np.ndarray | None]:
         document = decode_image(submission.document, field="document")
-        selfie = decode_image(submission.selfie, field="selfie")
+        selfie = decode_image(submission.selfie, field="selfie") if submission.selfie is not None else None
         return document, selfie
 
     def _store_images(self, vid: str, final: dict[str, Any]) -> dict[str, str]:
@@ -188,6 +206,7 @@ class VerificationService:
         embedding = final.get("selfie_embedding")
         if embedding is None:
             embedding = final.get("document_embedding")
+        portrait = final.get("document_embedding")
         name = document.fields.full_name if document else None
         id_number = document.fields.id_number if document else None
         return {
@@ -196,14 +215,13 @@ class VerificationService:
             "processing_ms": round((time.perf_counter() - t0) * 1000, 1),
             "document": document.model_dump(mode="json") if document else None,
             "face_match": final["face_match"].model_dump(mode="json") if final.get("face_match") else None,
-            "liveness": final["liveness"].model_dump(mode="json") if final.get("liveness") else None,
-            "screening": final["screening"].model_dump(mode="json") if final.get("screening") else None,
             "fraud": final["fraud"].model_dump(mode="json") if final.get("fraud") else None,
             "decision": decision.model_dump(mode="json"),
             "trace": [t.model_dump(mode="json") for t in final.get("trace", [])],
             "images": images,
             "id_number_hash": final.get("id_number_hash"),
-            "face_embedding": [round(float(v), 6) for v in embedding] if embedding is not None else None,
+            "face_embedding": _vector(embedding),
+            "portrait_embedding": _vector(portrait),
             "search_text": " ".join(p for p in (name, id_number) if p).lower(),
         }
 
@@ -279,6 +297,108 @@ class VerificationService:
         )
         return await self._require(vid)
 
+    def check_available(self, name: str) -> bool:
+        check = self.checks.get(name)
+        return bool(check and check.available())
+
+    async def run_check(
+        self, vid: str, name: str, *, frames: list[bytes] | None = None, selfie: bytes | None = None
+    ) -> dict[str, Any]:
+        """Run an optional check (``face_match``, ``liveness`` or ``screening``) on a finished case.
+
+        OCR is read from the stored record and never re-run; only the new check,
+        the risk and the decision are evaluated again. ``face_match`` adds (or
+        replaces) the selfie and compares it with the stored ID portrait.
+        """
+        check = self.checks.get(name)
+        if check is None:
+            raise NotFoundError(f"Unknown check '{name}'")
+        if not check.available():
+            raise ConflictError(check.unavailable_reason, code="check_unavailable")
+        record = await self._require(vid)
+        if record["status"] == VerificationStatus.PROCESSING.value:
+            raise ConflictError("Verification is still processing")
+        if not record.get("decision"):
+            raise ConflictError("This verification has no result to add a check to")
+        if record.get("review"):
+            raise ConflictError("Already reviewed: run optional checks before the manual review")
+
+        state = await self._state_from_record(record)
+        if name == "face_match":
+            if not selfie:
+                raise InvalidUploadError("Send a selfie", details={"field": "selfie"})
+            if len(selfie) > self.settings.max_upload_bytes:
+                raise InvalidUploadError("The selfie exceeds the upload limit", details={"field": "selfie"})
+            if state.get("document_embedding") is None:
+                raise ConflictError("No face was found on the ID photo, so there is nothing to compare a selfie with")
+            state["selfie_image"] = await asyncio.to_thread(decode_image, selfie, field="selfie")
+            state.pop("selfie_embedding", None)
+        if name == "liveness":
+            if not frames:
+                raise InvalidUploadError("Send at least one camera frame", details={"field": "frames"})
+            if len(frames) > MAX_LIVENESS_FRAMES:
+                raise InvalidUploadError(f"Send at most {MAX_LIVENESS_FRAMES} frames", details={"field": "frames"})
+            for blob in frames:
+                if len(blob) > self.settings.max_upload_bytes:
+                    raise InvalidUploadError("A frame exceeds the upload limit", details={"field": "frames"})
+            state["liveness_frames"] = await asyncio.to_thread(
+                lambda: [decode_image(blob, field="frames") for blob in frames]
+            )
+
+        final = await check.graph.ainvoke(state)
+        now = datetime.now(UTC)
+        result = final[name]
+        if hasattr(result, "checked_at"):
+            result.checked_at = now
+        decision = final["decision"]
+        extra: dict[str, Any] = {}
+        if name == "face_match":
+            # The new selfie becomes the person's reference for later checks and fraud lookups.
+            if final.get("selfie_embedding") is not None:
+                extra["face_embedding"] = _vector(final["selfie_embedding"])
+            if final.get("selfie_crop") is not None:
+                path = await asyncio.to_thread(self.storage.save, vid, "selfie", encode_jpeg(final["selfie_crop"]))
+                extra["images"] = {**(record.get("images") or {}), "selfie": path}
+        await self.repository.update(
+            vid,
+            {
+                **extra,
+                name: result.model_dump(mode="json"),
+                "fraud": final["fraud"].model_dump(mode="json"),
+                "decision": decision.model_dump(mode="json"),
+                "status": decision.status.value,
+                "trace": list(record.get("trace") or []) + [t.model_dump(mode="json") for t in final["trace"]],
+                "updated_at": now,
+            },
+        )
+        return await self._require(vid)
+
+    async def _state_from_record(self, record: dict[str, Any]) -> dict[str, Any]:
+        """Rebuild the agents' state from a stored case, for a re-evaluation."""
+        face = FaceMatchResult(**record["face_match"]) if record.get("face_match") else FaceMatchResult()
+        person = await self.repository.get_face_embedding(record["_id"])
+        portrait = await self.repository.get_face_embedding(record["_id"], "portrait_embedding")
+        # Records stored before portrait_embedding existed: face_embedding is the portrait
+        # only when no selfie face was matched.
+        reference = portrait or (person if not face.selfie_face_found else None)
+        state: dict[str, Any] = {
+            "verification_id": record["_id"],
+            "now": _aware(record["created_at"]),
+            "client": ClientInfo(**(record.get("client") or {})),
+            "document": DocumentResult(**record["document"]) if record.get("document") else DocumentResult(),
+            "face_match": face,
+            # face_embedding is the selfie's when one was matched, otherwise the ID portrait's.
+            "selfie_embedding": np.asarray(person, dtype=np.float32) if person and face.selfie_face_found else None,
+            "document_embedding": np.asarray(reference, dtype=np.float32) if reference else None,
+            "trace": [],
+        }
+        # Earlier optional results stay in force: re-running one check keeps the other's flags.
+        if record.get("liveness"):
+            state["liveness"] = LivenessResult(**record["liveness"])
+        if record.get("screening"):
+            state["screening"] = ScreeningResult(**record["screening"])
+        return state
+
     async def delete(self, vid: str) -> None:
         if not await self.repository.delete(vid):
             raise NotFoundError(f"Verification {vid} not found")
@@ -294,7 +414,20 @@ class VerificationService:
 # Mapping helpers (pure functions)
 # ----------------------------------------------------------------------
 # Stored on the record but never part of any API response.
-PRIVATE_KEYS = ("_id", "images", "face_embedding", "search_text", "id_number_hash", "progress", "progress_token_hash")
+PRIVATE_KEYS = (
+    "_id",
+    "images",
+    "face_embedding",
+    "portrait_embedding",
+    "search_text",
+    "id_number_hash",
+    "progress",
+    "progress_token_hash",
+)
+
+
+def _vector(embedding: Any) -> list[float] | None:
+    return [round(float(v), 6) for v in embedding] if embedding is not None else None
 
 
 def hash_token(token: str) -> str:
@@ -303,10 +436,8 @@ def hash_token(token: str) -> str:
 
 # Agents in execution order, with the wording the submitter sees.
 PROGRESS_STEPS = [
-    ("document_agent", "Reading and validating your ID"),
-    ("face_match_agent", "Comparing your selfie with the ID photo"),
-    ("liveness_agent", "Confirming the selfie is a live photo"),
-    ("screening_agent", "Running compliance checks"),
+    ("document_agent", "Reading and validating the ID document"),
+    ("face_match_agent", "Comparing the selfie with the ID photo"),
     ("fraud_agent", "Checking for fraud signals"),
     ("decision_agent", "Making the decision"),
 ]
@@ -318,6 +449,7 @@ FACE_NOTES = {
     "weak": ("review", "Weak match - a reviewer will compare them"),
     "no_match": ("failed", "The faces do not match"),
     "not_compared": ("review", "The faces could not be compared"),
+    "not_provided": ("skipped", "Skipped: no face image provided"),
 }
 
 
@@ -424,6 +556,8 @@ def jpeg_data_url(data: bytes, max_side: int) -> str:
 
 def face_match_strength(face: FaceMatchResult | None) -> FaceMatchStrength:
     """A coarse label instead of the similarity, so thresholds cannot be probed."""
+    if face is not None and not face.selfie_provided:
+        return "not_provided"
     if face is None or not face.available or face.similarity is None:
         return "not_compared"
     if face.matched:

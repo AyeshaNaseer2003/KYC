@@ -11,7 +11,7 @@ from pymongo import ASCENDING, DESCENDING, AsyncMongoClient
 
 logger = logging.getLogger(__name__)
 
-_NO_EMBEDDING = {"face_embedding": 0}
+_NO_EMBEDDING = {"face_embedding": 0, "portrait_embedding": 0}
 
 
 class MongoRepository:
@@ -48,6 +48,10 @@ class MongoRepository:
 
     async def get(self, verification_id: str) -> dict[str, Any] | None:
         return await self.verifications.find_one({"_id": verification_id}, _NO_EMBEDDING)
+
+    async def get_face_embedding(self, verification_id: str, field: str = "face_embedding") -> list[float] | None:
+        record = await self.verifications.find_one({"_id": verification_id}, {field: 1})
+        return (record or {}).get(field)
 
     async def delete(self, verification_id: str) -> bool:
         result = await self.verifications.delete_one({"_id": verification_id})

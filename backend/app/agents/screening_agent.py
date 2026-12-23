@@ -1,6 +1,8 @@
 """Screening Agent - does the document holder appear on a sanctions or PEP list?
 
-Checks the name and date of birth read by the Document Agent against the
+An optional check, run on demand once OCR and the face match have finished
+(POST /verifications/{id}/checks/screening). It checks the name and date of
+birth read by the Document Agent against the
 configured provider (the local OFAC + UN watchlist, or the OpenSanctions API).
 A potential match becomes a ``SANCTIONS_MATCH`` / ``PEP_MATCH`` high-severity
 flag: the case goes to manual review, where a compliance officer confirms or
@@ -8,7 +10,8 @@ clears it. Name similarity alone is never grounds for an automatic rejection.
 
 Screening that was configured but could not run (provider down, missing file)
 also sends the case to review: a compliance check must not be skipped silently.
-The submitter is never told about screening results (no tipping-off).
+Results go only to signed-in console users and API-key clients; the progress
+view and the applicant receipt never mention them (no tipping-off).
 """
 
 from __future__ import annotations

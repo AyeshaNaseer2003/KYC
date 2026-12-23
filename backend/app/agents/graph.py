@@ -1,6 +1,6 @@
-"""LangGraph multi-agent workflow.
+"""LangGraph multi-agent workflows.
 
-::
+The verification graph runs on every submission::
 
         START
           |
@@ -8,15 +8,20 @@
           |
     face_match_agent      ID portrait vs selfie (1:1 face verification)
           |
-     liveness_agent       passive anti-spoofing: live capture or photo of a photo/screen
-          |
-    screening_agent       name + date of birth against sanctions / PEP lists
-          |
       fraud_agent         cross-submission checks, risk score
           |
     decision_agent        verified / rejected / manual_review
           |
          END
+
+Two optional checks run later, on request, each as its own small graph that
+re-evaluates the case with the new evidence::
+
+    START -> liveness_agent  -> fraud_agent -> decision_agent -> END
+    START -> screening_agent -> fraud_agent -> decision_agent -> END
+
+They never re-run OCR or the face match: those results are read from the
+stored record, so an optional check cannot change them.
 """
 
 from __future__ import annotations
@@ -48,16 +53,26 @@ def build_verification_graph(agents: AgentSet):
     graph = StateGraph(VerificationState)
     graph.add_node("document_agent", agents.document)
     graph.add_node("face_match_agent", agents.face_match)
-    graph.add_node("liveness_agent", agents.liveness)
-    graph.add_node("screening_agent", agents.screening)
     graph.add_node("fraud_agent", agents.fraud)
     graph.add_node("decision_agent", agents.decision)
 
     graph.add_edge(START, "document_agent")
     graph.add_edge("document_agent", "face_match_agent")
-    graph.add_edge("face_match_agent", "liveness_agent")
-    graph.add_edge("liveness_agent", "screening_agent")
-    graph.add_edge("screening_agent", "fraud_agent")
+    graph.add_edge("face_match_agent", "fraud_agent")
+    graph.add_edge("fraud_agent", "decision_agent")
+    graph.add_edge("decision_agent", END)
+    return graph.compile()
+
+
+def build_check_graph(check_name: str, check_agent, agents: AgentSet):
+    """An optional check followed by a re-evaluation of the risk and the decision."""
+    graph = StateGraph(VerificationState)
+    graph.add_node(check_name, check_agent)
+    graph.add_node("fraud_agent", agents.fraud)
+    graph.add_node("decision_agent", agents.decision)
+
+    graph.add_edge(START, check_name)
+    graph.add_edge(check_name, "fraud_agent")
     graph.add_edge("fraud_agent", "decision_agent")
     graph.add_edge("decision_agent", END)
     return graph.compile()

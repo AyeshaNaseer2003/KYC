@@ -39,6 +39,7 @@ export const MATCH_STRENGTH: Record<FaceMatchStrength, { label: string; hint: st
   weak: { label: "Weak match", hint: "Not certain enough. A reviewer will compare the photos.", tone: "warning", level: 2 },
   no_match: { label: "No match", hint: "The selfie does not appear to show the person on the ID.", tone: "critical", level: 1 },
   not_compared: { label: "Not compared", hint: "A face could not be found in both photos.", tone: "neutral", level: 0 },
+  not_provided: { label: "Skipped", hint: "No face image was given; only the ID card was checked.", tone: "neutral", level: 0 },
 };
 
 export function formatPercent(value: number | null | undefined, digits = 0): string {

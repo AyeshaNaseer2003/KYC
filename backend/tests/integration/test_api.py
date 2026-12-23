@@ -136,7 +136,7 @@ def test_api_key_client_gets_full_detail(client):
     assert body["decision"]["status"] == "verified"
     assert body["client"]["channel"] == "api:acme-bank"
     # Internal fraud-matching data never leaves the server.
-    assert not {"face_embedding", "id_number_hash", "search_text"} & set(body)
+    assert not {"face_embedding", "portrait_embedding", "id_number_hash", "search_text"} & set(body)
     assert client.get(f"{API}/verifications/{body['id']}", headers=headers).status_code == 200
 
 
@@ -152,8 +152,11 @@ def test_upload_validation(client):
     tiny = submit(client, selfie=png(make_image(7, size=(60, 80))))
     assert tiny.status_code == 422 and tiny.json()["error"]["details"]["field"] == "selfie"
 
+    no_document = client.post(f"{API}/verifications", files=[("selfie", ("s.png", png(make_image(7)), "image/png"))])
+    assert no_document.status_code == 422 and no_document.json()["error"]["code"] == "validation_error"
+    # The selfie is optional: the document alone is accepted (see test_document_only.py).
     no_selfie = client.post(f"{API}/verifications", files=[("document", ("id.png", png(make_image(7)), "image/png"))])
-    assert no_selfie.status_code == 422 and no_selfie.json()["error"]["code"] == "validation_error"
+    assert no_selfie.status_code == 201
 
 
 def test_selfie_without_a_face_needs_review(client):

@@ -4,16 +4,16 @@ import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigat
 import { api } from "./api/client";
 import type { HealthResponse } from "./api/types";
 import { RequireAuth, useAuth } from "./auth/AuthContext";
-import { ExternalIcon, GridIcon, InboxIcon, ListIcon, LogOutIcon, SearchIcon } from "./components/icons";
+import { GridIcon, InboxIcon, ListIcon, LogOutIcon, PlusIcon, SearchIcon } from "./components/icons";
 import { Logo } from "./components/ui";
 import { initials } from "./lib/format";
 import DashboardPage from "./pages/admin/DashboardPage";
 import LoginPage from "./pages/admin/LoginPage";
+import NewVerificationPage from "./pages/admin/NewVerificationPage";
 import VerificationDetailPage from "./pages/admin/VerificationDetailPage";
 import VerificationsPage from "./pages/admin/VerificationsPage";
-import VerifyPage from "./pages/VerifyPage";
 
-/** Reviewer console: sidebar navigation, top bar (search + system status) and content. */
+/** The console: sidebar navigation, top bar (search + system status) and content. */
 function AdminShell() {
   const { username, logout } = useAuth();
   const navigate = useNavigate();
@@ -52,6 +52,11 @@ function AdminShell() {
         <div className="sidebar-brand">
           <Logo to="/admin" />
         </div>
+        <div className="sidebar-action">
+          <Link to="/admin/new" className="btn btn-primary btn-block">
+            <PlusIcon size={16} /> New verification
+          </Link>
+        </div>
         <nav className="nav-group" aria-label="Console">
           <span className="nav-label">Overview</span>
           <NavLink to="/admin" end className={({ isActive }) => link(isActive)}>
@@ -68,12 +73,6 @@ function AdminShell() {
           <Link to="/admin/verifications" className={link(inList && !reviewQueue)}>
             <ListIcon size={18} /> All verifications
           </Link>
-        </nav>
-        <nav className="nav-group" aria-label="Product">
-          <span className="nav-label">Product</span>
-          <a href="/" target="_blank" rel="noreferrer" className="nav-link">
-            <ExternalIcon size={18} /> Verification flow
-          </a>
         </nav>
         <div className="sidebar-foot">
           <span className="avatar" aria-hidden="true">
@@ -126,7 +125,7 @@ function AdminShell() {
 export default function App() {
   return (
     <Routes>
-      <Route path="/" element={<VerifyPage />} />
+      <Route path="/" element={<Navigate to="/admin" replace />} />
       <Route path="/admin/login" element={<LoginPage />} />
       <Route
         path="/admin"
@@ -137,10 +136,12 @@ export default function App() {
         }
       >
         <Route index element={<DashboardPage />} />
+        <Route path="new" element={<NewVerificationPage />} />
+        <Route path="verifications/:id/face-match" element={<NewVerificationPage />} />
         <Route path="verifications" element={<VerificationsPage />} />
         <Route path="verifications/:id" element={<VerificationDetailPage />} />
       </Route>
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<Navigate to="/admin" replace />} />
     </Routes>
   );
 }

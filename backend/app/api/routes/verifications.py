@@ -66,7 +66,10 @@ async def create_verification(
     container: ContainerDep,
     principal: SubmitterDep,
     document: Annotated[UploadFile, File(description="Photo of the ID card / passport (front)")],
-    selfie: Annotated[UploadFile, File(description="A clear, front-facing photo of the person")],
+    selfie: Annotated[
+        UploadFile | None,
+        File(description="Optional: a front-facing photo of the person. Without it only the document is checked"),
+    ] = None,
     external_reference: Annotated[str | None, Form(max_length=100, description="Your customer reference")] = None,
     wait: Annotated[
         bool, Query(description="false = return 202 at once and process in the background (see /progress)")
@@ -74,7 +77,7 @@ async def create_verification(
 ) -> VerificationReceipt | VerificationDetail | SubmissionAccepted:
     submission = Submission(
         document=await _read_upload(document, "document"),
-        selfie=await _read_upload(selfie, "selfie"),
+        selfie=await _read_upload(selfie, "selfie") if selfie is not None else None,
         client=ClientInfo(
             ip=client_ip(request),
             user_agent=request.headers.get("user-agent", "")[:300] or None,
@@ -145,6 +148,53 @@ async def get_progress(
 ) -> VerificationProgress:
     response.headers["Cache-Control"] = "no-store"
     return await container.verifications.progress(verification_id, x_progress_token)
+
+
+@router.post(
+    "/{verification_id}/checks/face_match",
+    response_model=VerificationDetail,
+    summary="Optional face match: add a selfie to a case and compare it with the ID photo (admin / API key)",
+    responses={409: {"description": "No face model or no portrait on the ID, case still processing, or reviewed"}},
+)
+async def run_face_match_check(
+    verification_id: VerificationId,
+    container: ContainerDep,
+    _: TrustedDep,
+    selfie: Annotated[UploadFile, File(description="A clear, front-facing photo of the person")],
+) -> VerificationDetail:
+    blob = await _read_upload(selfie, "selfie")
+    record = await container.verifications.run_check(verification_id, "face_match", selfie=blob)
+    return to_detail(record, container.settings.api_prefix)
+
+
+@router.post(
+    "/{verification_id}/checks/liveness",
+    response_model=VerificationDetail,
+    summary="Optional liveness check on live camera frames (admin / API key)",
+    responses={409: {"description": "No liveness model, case still processing, or already reviewed"}},
+)
+async def run_liveness_check(
+    verification_id: VerificationId,
+    container: ContainerDep,
+    _: TrustedDep,
+    frames: Annotated[list[UploadFile], File(description="1-5 frames captured live from the camera")],
+) -> VerificationDetail:
+    blobs = [await _read_upload(frame, "frames") for frame in frames]
+    record = await container.verifications.run_check(verification_id, "liveness", frames=blobs)
+    return to_detail(record, container.settings.api_prefix)
+
+
+@router.post(
+    "/{verification_id}/checks/screening",
+    response_model=VerificationDetail,
+    summary="Optional sanctions screening of the extracted name (admin / API key)",
+    responses={409: {"description": "Screening not configured, case still processing, or already reviewed"}},
+)
+async def run_screening_check(
+    verification_id: VerificationId, container: ContainerDep, _: TrustedDep
+) -> VerificationDetail:
+    record = await container.verifications.run_check(verification_id, "screening")
+    return to_detail(record, container.settings.api_prefix)
 
 
 @router.get(

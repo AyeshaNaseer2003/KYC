@@ -44,7 +44,12 @@ class InMemoryRepository:
             return None
         result = copy.deepcopy(record)
         result.pop("face_embedding", None)
+        result.pop("portrait_embedding", None)
         return result
+
+    async def get_face_embedding(self, verification_id: str, field: str = "face_embedding") -> list[float] | None:
+        record = self._records.get(verification_id)
+        return list(record[field]) if record and record.get(field) else None
 
     async def delete(self, verification_id: str) -> bool:
         async with self._lock:

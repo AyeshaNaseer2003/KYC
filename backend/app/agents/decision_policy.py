@@ -54,10 +54,14 @@ def decide(
         face_match=round(face.score, 4),
         fraud_risk=round(fraud.risk_score, 4),
     )
+    # Without a selfie (OCR only) the face weight is left out, so the confidence
+    # describes the document; such a case is never verified automatically.
+    no_selfie = not face.selfie_provided
+    w_face = 0.0 if no_selfie else policy.w_face
+    total = policy.w_document + w_face + policy.w_fraud
     confidence = round(
-        policy.w_document * scores.document
-        + policy.w_face * scores.face_match
-        + policy.w_fraud * (1.0 - scores.fraud_risk),
+        (policy.w_document * scores.document + w_face * scores.face_match + policy.w_fraud * (1.0 - scores.fraud_risk))
+        / total,
         4,
     )
 
@@ -89,7 +93,9 @@ def decide(
     elif not document.passed:
         failed = [f"{c.label}: no ({c.detail})" for c in document.checks if c.passed is False]
         review.append("Document checks failed - " + "; ".join(failed) if failed else "Document checks incomplete")
-    if not face.available:
+    if no_selfie:
+        review.append("No face image provided: the holder's identity was not confirmed by a face match")
+    elif not face.available:
         review.append("Face matching unavailable")
     elif face.matched is None:
         review.append(face.detail or "Faces could not be compared")

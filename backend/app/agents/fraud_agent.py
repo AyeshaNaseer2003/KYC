@@ -67,15 +67,34 @@ SCREENING_FLAGS = {
 
 
 def liveness_flags(liveness: LivenessResult | None) -> list[FraudFlag]:
-    if liveness is None or liveness.passed is not False:
+    if liveness is None:
         return []
-    return [
-        FraudFlag(
-            code="LIVENESS_FAILED",
-            severity=Severity.HIGH,
-            message="Selfie may be a photo of a printed picture or a screen",
+    flags = []
+    if liveness.passed is False:
+        flags.append(
+            FraudFlag(
+                code="LIVENESS_FAILED",
+                severity=Severity.HIGH,
+                message="Live capture may be a photo of a printed picture or a screen",
+            )
         )
-    ]
+    if liveness.same_person is False:
+        flags.append(
+            FraudFlag(
+                code="LIVENESS_DIFFERENT_PERSON",
+                severity=Severity.CRITICAL,
+                message="A different person took the liveness check",
+            )
+        )
+    elif liveness.same_person is None and liveness.face_similarity is not None:
+        flags.append(
+            FraudFlag(
+                code="LIVENESS_IDENTITY_UNCONFIRMED",
+                severity=Severity.HIGH,
+                message=f"Live face only weakly matches the selfie (similarity {liveness.face_similarity:.2f})",
+            )
+        )
+    return flags
 
 
 def screening_flags(screening: ScreeningResult | None) -> list[FraudFlag]:

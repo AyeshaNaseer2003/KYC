@@ -1,4 +1,4 @@
-// Layout for the public pages (verification flow, reviewer sign in): a brand panel on
+// Layout for the sign-in page: a brand panel on
 // the left and the task on the right. Below 960px the panel becomes a slim top bar.
 
 import type { ReactNode } from "react";

@@ -208,3 +208,17 @@ export const CpuIcon = ({ size }: IconProps) => (
     <path d="M9.5 3.5v3M14.5 3.5v3M9.5 17.5v3M14.5 17.5v3M3.5 9.5h3M3.5 14.5h3M17.5 9.5h3M17.5 14.5h3" />
   </Icon>
 );
+
+export const PlusIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <path d="M12 5v14M5 12h14" />
+  </Icon>
+);
+
+export const ScanIcon = ({ size }: IconProps) => (
+  <Icon size={size}>
+    <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" />
+    <circle cx="12" cy="10" r="2.5" />
+    <path d="M8 16c.8-1.6 2.3-2.5 4-2.5s3.2.9 4 2.5" />
+  </Icon>
+);

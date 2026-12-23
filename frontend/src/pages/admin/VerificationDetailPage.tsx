@@ -1,11 +1,12 @@
-// Case view for one verification: evidence and extracted data in the main column,
-// the AI decision, the reviewer action and fraud signals in a sticky side column.
+// Case view for one verification: evidence, extracted data and the optional
+// liveness / sanctions checks in the main column; the AI decision, the reviewer
+// action and fraud signals in a sticky side column.
 
 import { useCallback, useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { api } from "../../api/client";
-import type { DocumentFields, LivenessResult, ScreeningResult, VerificationDetail } from "../../api/types";
+import type { DocumentFields, HealthResponse, VerificationDetail } from "../../api/types";
 import { ChevronRightIcon } from "../../components/icons";
 import {
   AuthImage,
@@ -28,6 +29,7 @@ import {
   formatPercent,
   humanizeCode,
 } from "../../lib/format";
+import { FaceMatchCheck, LivenessCheck, ScreeningCheck } from "./OptionalChecks";
 
 const FIELD_LABELS: [keyof DocumentFields, string][] = [
   ["full_name", "Full name"],
@@ -46,6 +48,13 @@ export default function VerificationDetailPage() {
   const { id = "" } = useParams();
   const [record, setRecord] = useState<VerificationDetail | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  // Set when the console has just run this verification (see NewVerificationPage).
+  const fresh = Boolean((useLocation().state as { fresh?: boolean } | null)?.fresh);
+
+  useEffect(() => {
+    api.health().then(setHealth).catch(() => setHealth(null));
+  }, []);
 
   const load = useCallback(() => {
     setRecord(null);
@@ -96,14 +105,24 @@ export default function VerificationDetailPage() {
                 <figcaption>Portrait on the ID</figcaption>
               </figure>
               <figure>
-                <AuthImage url={record.images.selfie} alt="Selfie" />
-                <figcaption>Selfie</figcaption>
+                {record.images.selfie ? (
+                  <AuthImage url={record.images.selfie} alt="Face image" />
+                ) : (
+                  <div className="image-placeholder">No face image</div>
+                )}
+                <figcaption>Face image</figcaption>
               </figure>
             </div>
             {face && (
               <p className="face-summary">
                 <Badge tone={face.matched ? "good" : face.matched === false ? "critical" : "neutral"}>
-                  {face.matched ? "Faces match" : face.matched === false ? "Faces do not match" : "Not compared"}
+                  {face.matched
+                    ? "Faces match"
+                    : face.matched === false
+                      ? "Faces do not match"
+                      : face.selfie_provided === false
+                        ? "Face match skipped"
+                        : "Not compared"}
                 </Badge>
                 <span>
                   {face.similarity !== null
@@ -113,6 +132,27 @@ export default function VerificationDetailPage() {
               </p>
             )}
           </Card>
+
+          <section className="optional-checks" aria-labelledby="optional-checks-title">
+            <div className="section-head">
+              <h2 id="optional-checks-title">Optional checks</h2>
+              <span className="subtle small">Run any of them, or none. The OCR result is never changed.</span>
+            </div>
+            {fresh && !record.liveness && !record.screening && (
+              <p className="notice">
+                {face?.selfie_provided === false
+                  ? "The ID card has been read; the face match was skipped. You can add a face image, run a liveness check, a sanctions check, or any of them."
+                  : "OCR and face matching are complete. You can now run a liveness check, a sanctions check, or both."}
+              </p>
+            )}
+            <div className="optional-checks-grid">
+              {face?.selfie_provided === false && (
+                <FaceMatchCheck record={record} component={health?.components.face_recognition} />
+              )}
+              <LivenessCheck record={record} component={health?.components.liveness} onUpdated={setRecord} />
+              <ScreeningCheck record={record} component={health?.components.watchlist_screening} onUpdated={setRecord} />
+            </div>
+          </section>
 
           {document && (
             <Card title="Extracted data" actions={<span className="subtle">OCR engine: {document.ocr_engine}</span>}>
@@ -173,13 +213,10 @@ export default function VerificationDetailPage() {
             </Card>
           )}
 
-          <LivenessCard liveness={record.liveness ?? null} />
-          <ScreeningCard screening={record.screening ?? null} />
-
           <Card title="Agent trace" actions={<span className="subtle">LangGraph, in execution order</span>}>
             <ol className="trace">
               {record.trace.map((t, i) => (
-                <li key={t.agent} className={t.status === "error" ? "trace-error" : ""}>
+                <li key={`${t.agent}-${i}`} className={t.status === "error" ? "trace-error" : ""}>
                   <span className="trace-index">{i + 1}</span>
                   <div>
                     <div className="trace-name">
@@ -206,7 +243,14 @@ export default function VerificationDetailPage() {
               </div>
               <div className="score-stack" style={{ marginTop: "1rem" }}>
                 <ScoreBar label="Document" value={decision.component_scores.document} />
-                <ScoreBar label="Face match" value={decision.component_scores.face_match} />
+                {face?.selfie_provided === false ? (
+                  <div className="score-bar-head">
+                    <span>Face match</span>
+                    <span className="subtle">Skipped</span>
+                  </div>
+                ) : (
+                  <ScoreBar label="Face match" value={decision.component_scores.face_match} />
+                )}
                 <ScoreBar label="Fraud risk" value={decision.component_scores.fraud_risk} invert />
               </div>
               <div className="divider" />
@@ -260,112 +304,6 @@ export default function VerificationDetailPage() {
         </aside>
       </div>
     </>
-  );
-}
-
-function LivenessCard({ liveness }: { liveness: LivenessResult | null }) {
-  if (!liveness) return null; // records created before the liveness agent existed
-  const [tone, label] =
-    liveness.passed === true
-      ? (["good", "Live capture"] as const)
-      : liveness.passed === false
-        ? (["critical", "Possible spoof"] as const)
-        : (["neutral", "Not evaluated"] as const);
-  return (
-    <Card
-      title="Liveness"
-      actions={<span className="subtle">{liveness.available ? `Passive check · ${liveness.model}` : "Model not installed"}</span>}
-    >
-      <p className="face-summary" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>
-        <Badge tone={tone}>{label}</Badge>
-        <span>
-          {liveness.score !== null
-            ? `Live probability ${formatPercent(liveness.score)} · threshold ${formatPercent(liveness.threshold ?? 0)}`
-            : liveness.detail}
-        </span>
-      </p>
-      {liveness.passed === false && (
-        <p className="small muted" style={{ marginTop: "0.6rem" }}>
-          The selfie looks like a photo of a printed picture or a screen. Compare it with the ID portrait and ask
-          for a new selfie if in doubt; dim or blurred selfies can also score low.
-        </p>
-      )}
-    </Card>
-  );
-}
-
-const SCREENING_BADGE: Record<ScreeningResult["status"], [tone: "good" | "critical" | "warning" | "neutral", label: string]> = {
-  clear: ["good", "No match"],
-  potential_match: ["critical", "Potential match"],
-  not_screened: ["neutral", "Not screened"],
-  error: ["warning", "Screening failed"],
-};
-
-const CATEGORY_LABEL = { sanctions: "Sanctions", pep: "PEP", watchlist: "Watchlist" } as const;
-
-function ScreeningCard({ screening }: { screening: ScreeningResult | null }) {
-  if (!screening) return null; // records created before the screening agent existed
-  const [tone, label] = SCREENING_BADGE[screening.status];
-  return (
-    <Card
-      title="Watchlist screening"
-      actions={<span className="subtle">{screening.lists.length ? screening.lists.join(" · ") : screening.provider}</span>}
-    >
-      <p className="face-summary" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>
-        <Badge tone={tone}>{label}</Badge>
-        <span>
-          {screening.screened_name ? <>Screened <strong>{screening.screened_name}</strong> · </> : null}
-          {screening.detail}
-        </span>
-      </p>
-      {screening.matches.length > 0 && (
-        <table className="table compact" style={{ marginTop: "0.75rem" }}>
-          <thead>
-            <tr>
-              <th scope="col">Listed name</th>
-              <th scope="col">List</th>
-              <th scope="col">Date of birth</th>
-              <th scope="col" className="num">
-                Name match
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {screening.matches.map((m) => (
-              <tr key={m.entry_id}>
-                <td>
-                  {m.url ? (
-                    <a href={m.url} target="_blank" rel="noreferrer noopener">
-                      {m.listed_name}
-                    </a>
-                  ) : (
-                    m.listed_name
-                  )}
-                  {m.programs.length > 0 && <div className="subtle small">{m.programs.join(", ")}</div>}
-                </td>
-                <td>
-                  <Badge tone={m.category === "pep" ? "warning" : "critical"}>{CATEGORY_LABEL[m.category]}</Badge>{" "}
-                  <span className="small">{m.list_name}</span>
-                </td>
-                <td className="small">
-                  {m.birth_dates.join("; ") || "Not listed"}
-                  <div className="subtle">
-                    {m.birth_date_match === true ? "Matches the document" : m.birth_date_match === null ? "Not compared" : ""}
-                  </div>
-                </td>
-                <td className="num">{formatPercent(m.score)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      {screening.status === "potential_match" && (
-        <p className="small muted" style={{ marginTop: "0.6rem" }}>
-          A similar name is a lead, not a finding. Confirm with the date of birth, nationality and the list entry
-          before you approve or reject. Do not tell the applicant about the screening.
-        </p>
-      )}
-    </Card>
   );
 }
 

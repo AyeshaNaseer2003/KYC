@@ -96,7 +96,7 @@ export default function VerificationsPage() {
         ) : !data ? (
           <Spinner />
         ) : data.items.length === 0 ? (
-          <EmptyState title="No verifications found">Try another filter, or submit one from the verification flow.</EmptyState>
+          <EmptyState title="No verifications found">Try another filter, or start a New verification.</EmptyState>
         ) : (
           <>
             <div className="table-wrap">

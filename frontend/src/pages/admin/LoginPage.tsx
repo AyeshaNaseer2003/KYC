@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from "react";
-import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 
 import { useAuth } from "../../auth/AuthContext";
 import { FlowShell } from "../../components/FlowShell";
-import { ActivityIcon, InboxIcon, ShieldIcon } from "../../components/icons";
+import { ActivityIcon, InboxIcon, ScanIcon, ShieldIcon } from "../../components/icons";
 import { ErrorBanner } from "../../components/ui";
 
 export default function LoginPage() {
@@ -37,10 +37,13 @@ export default function LoginPage() {
       aside={
         <>
           <div className="flow-aside-intro">
-            <h2>Reviewer console</h2>
-            <p>Monitor automated decisions, work the manual-review queue and audit every verification.</p>
+            <h2>Identity verification console</h2>
+            <p>Run verifications, add liveness and sanctions checks, work the review queue and audit every decision.</p>
           </div>
           <ul className="trust-list">
+            <li>
+              <ScanIcon size={16} /> OCR and face matching, with optional liveness and sanctions checks
+            </li>
             <li>
               <InboxIcon size={16} /> Manual-review queue with full evidence
             </li>
@@ -51,19 +54,14 @@ export default function LoginPage() {
               <ShieldIcon size={16} /> Every decision recorded in the audit trail
             </li>
           </ul>
-          <div className="flow-aside-foot">
-            <span>
-              Looking to verify yourself? <Link to="/">Start a verification</Link>
-            </span>
-          </div>
         </>
       }
     >
       <div style={{ maxWidth: 400, width: "100%", display: "grid", gap: "1.5rem" }}>
         <div className="step-head">
-          <span className="eyebrow">Reviewer access</span>
+          <span className="eyebrow">Console access</span>
           <h1>Sign in</h1>
-          <p className="muted">Use your reviewer account to open the console.</p>
+          <p className="muted">Use your operator account to open the console.</p>
         </div>
         <form onSubmit={onSubmit} className="form">
           <ErrorBanner error={error} />

@@ -137,3 +137,29 @@ def test_summary_states_the_outcome_confidence_and_reasons():
     summary = template_summary(outcome)
     assert summary.startswith(f"Rejected with {outcome.confidence:.0%} confidence.")
     assert outcome.reasons[0] in summary
+
+
+def no_selfie_face() -> FaceMatchResult:
+    return FaceMatchResult(available=True, model="arcface", document_face_found=True, selfie_provided=False)
+
+
+def test_document_only_case_is_never_verified_automatically():
+    outcome = decide(good_document(), no_selfie_face(), FraudResult(risk_score=0.0))
+    assert outcome.status == VerificationStatus.MANUAL_REVIEW
+    assert any("No face image provided" in r for r in outcome.reasons)
+    assert not any("Face matching unavailable" in r for r in outcome.reasons)
+
+
+def test_document_only_confidence_leaves_the_face_weight_out():
+    policy = DecisionPolicy()
+    outcome = decide(good_document(score=0.9), no_selfie_face(), FraudResult(risk_score=0.0), policy)
+    expected = (policy.w_document * 0.9 + policy.w_fraud * 1.0) / (policy.w_document + policy.w_fraud)
+    assert abs(outcome.confidence - round(expected, 4)) < 1e-9
+
+
+def test_document_only_case_is_still_rejected_by_hard_rules():
+    expired = good_document(
+        passed=False, checks=[CheckResult(code="document_not_expired", label="Not expired", passed=False)]
+    )
+    outcome = decide(expired, no_selfie_face(), FraudResult(risk_score=0.0))
+    assert outcome.status == VerificationStatus.REJECTED

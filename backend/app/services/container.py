@@ -15,7 +15,7 @@ from app.agents.decision_policy import DecisionPolicy
 from app.agents.document_agent import DocumentAgent
 from app.agents.face_match_agent import FaceMatchAgent
 from app.agents.fraud_agent import FraudAgent
-from app.agents.graph import AgentSet, build_verification_graph
+from app.agents.graph import AgentSet, build_check_graph, build_verification_graph
 from app.agents.liveness_agent import LivenessAgent
 from app.agents.screening_agent import ScreeningAgent
 from app.core.config import Settings
@@ -24,7 +24,7 @@ from app.db.memory import InMemoryRepository
 from app.db.repository import VerificationRepository
 from app.screening import ScreeningProvider, build_screening_provider
 from app.services.components import VisionComponents, build_components
-from app.services.verification_service import VerificationService
+from app.services.verification_service import OptionalCheck, VerificationService
 from app.storage.files import LocalFileStorage
 
 logger = logging.getLogger(__name__)
@@ -73,7 +73,26 @@ def build_container(
         decision=DecisionAgent(policy),
     )
     graph = build_verification_graph(agents)
-    verifications = VerificationService(repository, storage, graph, settings)
+    checks = {
+        "face_match": OptionalCheck(
+            graph=build_check_graph("face_match_agent", agents.face_match, agents),
+            available=lambda: bool(
+                components.faces and components.faces.embedder and components.faces.detector.available
+            ),
+            unavailable_reason="No face recognition model is installed (run scripts/download_models.py)",
+        ),
+        "liveness": OptionalCheck(
+            graph=build_check_graph("liveness_agent", agents.liveness, agents),
+            available=lambda: bool(components.liveness and components.liveness.available),
+            unavailable_reason="No liveness model is installed (run scripts/download_models.py)",
+        ),
+        "screening": OptionalCheck(
+            graph=build_check_graph("screening_agent", agents.screening, agents),
+            available=lambda: bool(screening and screening.available),
+            unavailable_reason="Sanctions screening is not configured (run scripts/download_watchlists.py)",
+        ),
+    }
+    verifications = VerificationService(repository, storage, graph, settings, checks)
     return Container(
         settings=settings,
         repository=repository,

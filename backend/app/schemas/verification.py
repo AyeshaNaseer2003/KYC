@@ -98,6 +98,9 @@ class FaceMatchResult(BaseModel):
     model: str = "none"
     document_face_found: bool = False
     selfie_face_found: bool = False
+    # False when the case was submitted without a selfie (OCR only); a face match
+    # can be added later with POST /verifications/{id}/checks/face_match.
+    selfie_provided: bool = True
     similarity: float | None = None
     threshold: float | None = None
     matched: bool | None = None
@@ -109,18 +112,22 @@ class FaceMatchResult(BaseModel):
 # Liveness agent
 # --------------------------------------------------------------------------
 class LivenessResult(BaseModel):
-    """Passive presentation-attack check on the selfie.
+    """Optional liveness check on frames captured live from the camera.
 
-    ``passed`` is ``None`` when the check was not evaluated (no model installed,
-    no usable face), which never counts against the user.
+    ``passed`` (presentation attack) and ``same_person`` (identity) are ``None``
+    when they could not be evaluated, which never counts against the person.
     """
 
     available: bool = False
     model: str = "none"
     passed: bool | None = None
-    score: float | None = None  # probability that the selfie shows a live face
+    score: float | None = None  # median probability that the frames show a live face
     threshold: float | None = None
+    frames_evaluated: int = 0
+    same_person: bool | None = None  # live face vs the face already verified for this case
+    face_similarity: float | None = None
     detail: str = ""
+    checked_at: datetime | None = None
 
 
 # --------------------------------------------------------------------------
@@ -151,6 +158,7 @@ class ScreeningResult(BaseModel):
     screened_name: str | None = None
     matches: list[WatchlistMatch] = Field(default_factory=list)
     detail: str = ""
+    checked_at: datetime | None = None
 
 
 # --------------------------------------------------------------------------
@@ -219,7 +227,7 @@ class StepOutcome(BaseModel):
     face_match: Literal["passed", "failed", "review"]
 
 
-FaceMatchStrength = Literal["strong", "good", "weak", "no_match", "not_compared"]
+FaceMatchStrength = Literal["strong", "good", "weak", "no_match", "not_compared", "not_provided"]
 
 
 class CheckSummary(BaseModel):
@@ -269,14 +277,14 @@ class VerificationReceipt(BaseModel):
 
 
 StepState = Literal["pending", "running", "done"]
-StepOutcomeLabel = Literal["passed", "failed", "review", "completed"]
+StepOutcomeLabel = Literal["passed", "failed", "review", "completed", "skipped"]
 
 
 class ProgressStep(BaseModel):
-    """One agent's progress as shown to the submitter.
+    """One agent's progress in the main run, as shown to the submitter.
 
-    Liveness, screening and fraud steps only ever report ``completed``: their
-    outcome is never shown to the applicant (no tipping-off, no spoof tuning).
+    The fraud step only ever reports ``completed``. The optional liveness and
+    sanctions checks run later, on demand, and are not part of this view.
     """
 
     key: str
