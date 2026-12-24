@@ -35,3 +35,6 @@ backend/datasets/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Demo script: kept local only
+docs/DEMO_SCRIPT.md
