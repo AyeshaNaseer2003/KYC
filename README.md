@@ -146,8 +146,6 @@ python scripts/make_specimen_card.py --photo me.jpg --mrz --scene --out specimen
 
 In the console, choose **New verification**, upload `specimen.jpg` and choose **Read document**. Then take or upload a face image of the person whose photo is on the card and choose **Run face match**. On the case page you can see how each agent scored the submission, and run the liveness check in front of your camera and the sanctions check. `--name "NASSER MUTHANA"` makes a card whose name and date of birth give a potential OFAC match, which moves the case to manual review.
 
-The demo walkthrough is in [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md).
-
 ## Configuration
 
 Every setting is an environment variable, and they are all documented in [backend/.env.example](backend/.env.example). The most important ones:
@@ -228,7 +226,6 @@ docs/              specification, architecture, API, agents, models, TDD, tracea
 | [docs/TDD.md](docs/TDD.md)                               | Test strategy, the fake components and the test catalogue                                      |
 | [docs/TRACE.md](docs/TRACE.md)                           | Traceability: requirement → code → test                                                      |
 | [docs/BUSINESS_USE_CASES.md](docs/BUSINESS_USE_CASES.md) | Industry use cases and integration patterns                                                    |
-| [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)               | Shot-by-shot script for the demo video                                                         |
 
 ## Security and privacy
 
